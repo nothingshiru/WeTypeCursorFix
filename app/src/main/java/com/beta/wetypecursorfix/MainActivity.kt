@@ -152,6 +152,27 @@ class MainActivity : Activity() {
             unit = "ms"
         )
 
+        val testVibBtn = Button(this).apply {
+            text = "测试振动"
+            setOnClickListener {
+                val ms = prefs.getFloat(ModuleConfig.KEY_VIBRATE_MS, ModuleConfig.DEFAULT_VIBRATE_MS).toLong().coerceIn(5L, 50L)
+                val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                }
+                if (vibrator != null && vibrator.hasVibrator()) {
+                    vibrator.vibrate(android.os.VibrationEffect.createOneShot(ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                }
+            }
+        }
+        val testLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(16) }
+        root.addView(testVibBtn, testLp)
+
         val resetBtn = Button(this).apply {
             text = "恢复默认参数"
             setOnClickListener {

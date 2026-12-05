@@ -72,11 +72,8 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     private fun initHooks(context: Context, classLoader: ClassLoader, apkPath: String) {
-        val targets = resolveTargets(context, apkPath) ?: run {
-            XposedBridge.log("$TAG: failed to resolve target classes/methods")
-            return
-        }
-        XposedBridge.log("$TAG: resolved targets: $targets")
+        val targets = resolveTargetsWithFallback(context, apkPath)
+        XposedBridge.log("$TAG: using targets: $targets")
 
         val utilsCls = XposedHelpers.findClass(targets.utilsClass, classLoader)
         val listenerCls = XposedHelpers.findClass(targets.listenerClass, classLoader)
@@ -148,15 +145,20 @@ class MainHook : IXposedHookLoadPackage {
                     if (cfg.clearRemainder && ((dx > 0 && remX < 0) || (dx < 0 && remX > 0))) {
                         remXField.setInt(null, 0)
                     }
+                    param.setObjectExtra("preLastX", lastX)
                     param.setObjectExtra("preTotalDx", dx + remXField.getInt(null))
                 }
 
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val cfg = ModuleConfig.getSnapshot()
                     if (!cfg.vibrateOnMove) return
+                    val rawX = param.args[0] as Int
+                    val preLastX = param.getObjectExtra("preLastX") as? Int ?: return
                     val preTotalDx = param.getObjectExtra("preTotalDx") as? Int ?: return
                     val postRemX = remXField.getInt(null)
-                    if (preTotalDx != postRemX) {
+                    val postLastX = lastXField.getInt(null)
+                    // Moved >=1 char if remainder changed, or if this was the initial trigger move (preLastX != postLastX && remX untouched while firstMove flipped)
+                    if (preTotalDx != postRemX || (rawX != preLastX && postLastX == rawX && postRemX == 0 && preTotalDx == rawX - preLastX)) {
                         val anchorView = anchorField.get(null) as? View
                         val ctx = anchorView?.context ?: AndroidAppHelper.currentApplication() ?: context
                         triggerVibrate(ctx, anchorView, cfg.vibrateMs)
@@ -233,6 +235,25 @@ class MainHook : IXposedHookLoadPackage {
         } else {
             TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, mm * (160.0f / 25.4f), dm)
         }
+    }
+
+    private fun resolveTargetsWithFallback(context: Context, apkPath: String): ResolvedTargets {
+        val fallback402 = ResolvedTargets(
+            utilsClass = "com.tencent.wetype.plugin.hld.utils.l1",
+            triggerMethod = "Y0",
+            stepMethod = "Z0",
+            listenerClass = "com.tencent.wetype.plugin.hld.key.e",
+            moveMethod = "h",
+            edgeMethod = "q",
+            lastXField = "g",
+            remainderXField = "j",
+            anchorViewField = "d"
+        )
+        return runCatching {
+            resolveTargets(context, apkPath) ?: fallback402
+        }.onFailure {
+            XposedBridge.log("$TAG: DexKit resolve failed, using 4.0.2 fallback: ${it.message}")
+        }.getOrDefault(fallback402)
     }
 
     private fun resolveTargets(context: Context, apkPath: String): ResolvedTargets? {
