@@ -17,9 +17,9 @@ object ModuleConfig {
 
     const val DEFAULT_TRIGGER_MM = 11.0f
     const val DEFAULT_STEP_SLOW_MM = 3.5f
-    const val DEFAULT_STEP_FAST_MM = 1.6f
-    const val DEFAULT_VEL_SLOW_MM_S = 45.0f
-    const val DEFAULT_VEL_FAST_MM_S = 180.0f
+    const val DEFAULT_STEP_FAST_MM = 0.8f
+    const val DEFAULT_VEL_SLOW_MM_S = 25.0f
+    const val DEFAULT_VEL_FAST_MM_S = 110.0f
     const val DEFAULT_EDGE_MARGIN_MM = 7.0f
     const val DEFAULT_VARIABLE_SPEED = true
     const val DEFAULT_CLEAR_REMAINDER = true
@@ -52,9 +52,9 @@ object ModuleConfig {
             }
         }
         val slow = prefs.getFloat(KEY_STEP_SLOW_MM, DEFAULT_STEP_SLOW_MM).coerceIn(1.0f, 10.0f)
-        val fast = prefs.getFloat(KEY_STEP_FAST_MM, DEFAULT_STEP_FAST_MM).coerceIn(0.5f, slow)
-        val vSlow = prefs.getFloat(KEY_VEL_SLOW_MM_S, DEFAULT_VEL_SLOW_MM_S).coerceIn(10.0f, 150.0f)
-        val vFast = prefs.getFloat(KEY_VEL_FAST_MM_S, DEFAULT_VEL_FAST_MM_S).coerceIn(vSlow + 20.0f, 500.0f)
+        val fast = prefs.getFloat(KEY_STEP_FAST_MM, DEFAULT_STEP_FAST_MM).coerceIn(0.3f, slow)
+        val vSlow = prefs.getFloat(KEY_VEL_SLOW_MM_S, DEFAULT_VEL_SLOW_MM_S).coerceIn(5.0f, 150.0f)
+        val vFast = prefs.getFloat(KEY_VEL_FAST_MM_S, DEFAULT_VEL_FAST_MM_S).coerceIn(vSlow + 15.0f, 500.0f)
         return Snapshot(
             triggerMm = prefs.getFloat(KEY_TRIGGER_MM, DEFAULT_TRIGGER_MM).coerceIn(2.0f, 25.0f),
             stepSlowMm = slow,

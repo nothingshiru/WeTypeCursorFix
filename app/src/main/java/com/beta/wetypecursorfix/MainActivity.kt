@@ -88,7 +88,7 @@ class MainActivity : Activity() {
             title = "快速最小步长（高速时）",
             key = ModuleConfig.KEY_STEP_FAST_MM,
             defaultVal = ModuleConfig.DEFAULT_STEP_FAST_MM,
-            min = 0.8f,
+            min = 0.4f,
             max = 5.0f,
             step = 0.1f,
             unit = "mm"
@@ -99,7 +99,7 @@ class MainActivity : Activity() {
             title = "变速起始速度",
             key = ModuleConfig.KEY_VEL_SLOW_MM_S,
             defaultVal = ModuleConfig.DEFAULT_VEL_SLOW_MM_S,
-            min = 20.0f,
+            min = 10.0f,
             max = 100.0f,
             step = 5.0f,
             unit = "mm/s"
@@ -110,8 +110,8 @@ class MainActivity : Activity() {
             title = "变速上限速度",
             key = ModuleConfig.KEY_VEL_FAST_MM_S,
             defaultVal = ModuleConfig.DEFAULT_VEL_FAST_MM_S,
-            min = 100.0f,
-            max = 350.0f,
+            min = 60.0f,
+            max = 300.0f,
             step = 10.0f,
             unit = "mm/s"
         )

@@ -38,6 +38,12 @@ class MainHook : IXposedHookLoadPackage {
     private var smoothedVelocityMmS = 0.0f
 
     @Volatile
+    private var windowStartTimeMs = 0L
+
+    @Volatile
+    private var windowAccumDx = 0
+
+    @Volatile
     private var lastMoveTimeMs = 0L
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
@@ -109,14 +115,27 @@ class MainHook : IXposedHookLoadPackage {
                     val dx = rawX - lastX
 
                     val now = SystemClock.uptimeMillis()
-                    val dtMs = now - lastMoveTimeMs
-                    if (lastMoveTimeMs > 0 && dtMs in 1..250) {
-                        val ctx = AndroidAppHelper.currentApplication() ?: context
-                        val pxPerMm = mmToPx(ctx, 1.0f).coerceAtLeast(1.0f)
-                        val instantMmS = (abs(dx) / pxPerMm) / (dtMs / 1000.0f)
-                        smoothedVelocityMmS = smoothedVelocityMmS * 0.6f + instantMmS * 0.4f
-                    } else if (dtMs > 250) {
+                    val dtSinceLast = now - lastMoveTimeMs
+                    if (lastMoveTimeMs == 0L || dtSinceLast > 150L) {
                         smoothedVelocityMmS = 0.0f
+                        windowStartTimeMs = now
+                        windowAccumDx = abs(dx)
+                    } else {
+                        windowAccumDx += abs(dx)
+                        val windowDt = now - windowStartTimeMs
+                        if (windowDt >= 8L) {
+                            val ctx = AndroidAppHelper.currentApplication() ?: context
+                            val pxPerMm = mmToPx(ctx, 1.0f).coerceAtLeast(1.0f)
+                            val instantMmS = (windowAccumDx / pxPerMm) / (windowDt / 1000.0f)
+                            // Fast attack when accelerating, smooth decay when slowing down
+                            smoothedVelocityMmS = if (instantMmS >= smoothedVelocityMmS) {
+                                smoothedVelocityMmS * 0.2f + instantMmS * 0.8f
+                            } else {
+                                smoothedVelocityMmS * 0.7f + instantMmS * 0.3f
+                            }
+                            windowStartTimeMs = now
+                            windowAccumDx = 0
+                        }
                     }
                     lastMoveTimeMs = now
 
