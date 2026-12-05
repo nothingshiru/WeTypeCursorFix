@@ -2,8 +2,13 @@ package com.beta.wetypecursorfix
 
 import android.app.AndroidAppHelper
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.TypedValue
+import android.view.HapticFeedbackConstants
 import android.view.View
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
@@ -143,6 +148,19 @@ class MainHook : IXposedHookLoadPackage {
                     if (cfg.clearRemainder && ((dx > 0 && remX < 0) || (dx < 0 && remX > 0))) {
                         remXField.setInt(null, 0)
                     }
+                    param.setObjectExtra("preTotalDx", dx + remXField.getInt(null))
+                }
+
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val cfg = ModuleConfig.getSnapshot()
+                    if (!cfg.vibrateOnMove) return
+                    val preTotalDx = param.getObjectExtra("preTotalDx") as? Int ?: return
+                    val postRemX = remXField.getInt(null)
+                    if (preTotalDx != postRemX) {
+                        val anchorView = anchorField.get(null) as? View
+                        val ctx = anchorView?.context ?: AndroidAppHelper.currentApplication() ?: context
+                        triggerVibrate(ctx, anchorView, cfg.vibrateMs)
+                    }
                 }
             }
         )
@@ -184,7 +202,28 @@ class MainHook : IXposedHookLoadPackage {
         if (velocityMmS <= cfg.velSlowMmS) return cfg.stepSlowMm
         if (velocityMmS >= cfg.velFastMmS) return cfg.stepFastMm
         val t = (velocityMmS - cfg.velSlowMmS) / (cfg.velFastMmS - cfg.velSlowMmS)
-        return cfg.stepSlowMm + (cfg.stepFastMm - cfg.stepSlowMm) * t
+        // Ease-in curve so slow precision stays steady and fast swipes accelerate noticeably
+        val curved = t * t
+        return cfg.stepSlowMm + (cfg.stepFastMm - cfg.stepSlowMm) * curved
+    }
+
+    @Suppress("DEPRECATION")
+    private fun triggerVibrate(context: Context, view: View?, durationMs: Long) {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator != null && vibrator.hasVibrator()) {
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+                return
+            }
+        }
+        view?.performHapticFeedback(
+            HapticFeedbackConstants.CLOCK_TICK,
+            HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+        )
     }
 
     private fun mmToPx(context: Context, mm: Float): Float {
@@ -249,7 +288,6 @@ class MainHook : IXposedHookLoadPackage {
                 matcher {
                     paramTypes("int")
                     returnType("boolean")
-                    usingNumbers(0.1f)
                 }
             }.singleOrNull() ?: return null
 

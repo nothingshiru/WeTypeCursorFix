@@ -14,15 +14,19 @@ object ModuleConfig {
     const val KEY_EDGE_MARGIN_MM = "edge_margin_mm"
     const val KEY_VARIABLE_SPEED = "variable_speed"
     const val KEY_CLEAR_REMAINDER = "clear_remainder"
+    const val KEY_VIBRATE_ON_MOVE = "vibrate_on_move"
+    const val KEY_VIBRATE_MS = "vibrate_ms"
 
     const val DEFAULT_TRIGGER_MM = 11.0f
     const val DEFAULT_STEP_SLOW_MM = 3.5f
     const val DEFAULT_STEP_FAST_MM = 0.8f
-    const val DEFAULT_VEL_SLOW_MM_S = 25.0f
-    const val DEFAULT_VEL_FAST_MM_S = 110.0f
+    const val DEFAULT_VEL_SLOW_MM_S = 35.0f
+    const val DEFAULT_VEL_FAST_MM_S = 140.0f
     const val DEFAULT_EDGE_MARGIN_MM = 7.0f
     const val DEFAULT_VARIABLE_SPEED = true
     const val DEFAULT_CLEAR_REMAINDER = true
+    const val DEFAULT_VIBRATE_ON_MOVE = true
+    const val DEFAULT_VIBRATE_MS = 12.0f
 
     data class Snapshot(
         val triggerMm: Float,
@@ -32,7 +36,9 @@ object ModuleConfig {
         val velFastMmS: Float,
         val edgeMarginMm: Float,
         val variableSpeed: Boolean,
-        val clearRemainder: Boolean
+        val clearRemainder: Boolean,
+        val vibrateOnMove: Boolean,
+        val vibrateMs: Long
     )
 
     private var xPrefs: XSharedPreferences? = null
@@ -63,7 +69,9 @@ object ModuleConfig {
             velFastMmS = vFast,
             edgeMarginMm = prefs.getFloat(KEY_EDGE_MARGIN_MM, DEFAULT_EDGE_MARGIN_MM).coerceIn(1.0f, 20.0f),
             variableSpeed = prefs.getBoolean(KEY_VARIABLE_SPEED, DEFAULT_VARIABLE_SPEED),
-            clearRemainder = prefs.getBoolean(KEY_CLEAR_REMAINDER, DEFAULT_CLEAR_REMAINDER)
+            clearRemainder = prefs.getBoolean(KEY_CLEAR_REMAINDER, DEFAULT_CLEAR_REMAINDER),
+            vibrateOnMove = prefs.getBoolean(KEY_VIBRATE_ON_MOVE, DEFAULT_VIBRATE_ON_MOVE),
+            vibrateMs = prefs.getFloat(KEY_VIBRATE_MS, DEFAULT_VIBRATE_MS).toLong().coerceIn(5L, 50L)
         )
     }
 }

@@ -134,6 +134,24 @@ class MainActivity : Activity() {
             unit = "mm"
         )
 
+        addSwitch(
+            root,
+            title = "每次移动光标时振动",
+            key = ModuleConfig.KEY_VIBRATE_ON_MOVE,
+            defaultVal = ModuleConfig.DEFAULT_VIBRATE_ON_MOVE
+        )
+
+        addFloatSlider(
+            root,
+            title = "振动时长",
+            key = ModuleConfig.KEY_VIBRATE_MS,
+            defaultVal = ModuleConfig.DEFAULT_VIBRATE_MS,
+            min = 5.0f,
+            max = 40.0f,
+            step = 1.0f,
+            unit = "ms"
+        )
+
         val resetBtn = Button(this).apply {
             text = "恢复默认参数"
             setOnClickListener {
