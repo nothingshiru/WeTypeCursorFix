@@ -1,19 +1,27 @@
 package com.beta.wetypecursorfix
 
+import android.app.Activity
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.TextView
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -21,24 +29,37 @@ import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
 import kotlin.math.abs
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 class MainHook : XposedModule() {
 
     companion object {
         private const val TARGET_PKG = ModuleConfig.TARGET_PKG
         private const val TAG = "WeTypeCursorFix"
-        private const val DEX_CACHE_PREF = "wetype_cursor_fix_dex_cache"
+        private const val DEX_CACHE_PREF = "wetype_cursor_fix_dex_cache_v2"
+        private const val ENTRY_TAG = "wetype_cursor_fix_entry"
+
+        private val SETTING_ACTIVITIES = setOf(
+            "com.tencent.wetype.plugin.hld.reactnative.activity.ImeMainSettingActivity",
+            "com.tencent.wetype.plugin.hld.ui.HldSettingsInputUI"
+        )
     }
 
     private data class ResolvedTargets(
         val utilsClass: String,
         val triggerMethod: String,
         val stepMethod: String,
+        val vertTriggerMethod: String,
+        val dpConvertClass: String,
+        val dpConvertMethod: String,
         val listenerClass: String,
         val moveMethod: String,
         val edgeMethod: String,
         val lastXField: String,
         val remainderXField: String,
+        val lastYField: String,
+        val remainderYField: String,
+        val vertTimeField: String,
         val anchorViewField: String
     )
 
@@ -52,16 +73,10 @@ class MainHook : XposedModule() {
     private var hooksInstalled = false
 
     @Volatile
-    private var hookedClassLoader: ClassLoader? = null
-
-    @Volatile
     private var hookedApkPath: String = ""
 
     @Volatile
     private var hookedListenerCls: Class<*>? = null
-
-    @Volatile
-    private var lastVibrateTimeMs = 0L
 
     @Volatile
     private var smoothedVelocityMmS = 0.0f
@@ -75,6 +90,11 @@ class MainHook : XposedModule() {
     @Volatile
     private var lastMoveTimeMs = 0L
 
+    @Volatile
+    private var lastVibrateTimeMs = 0L
+
+    private val inMoveMethod = ThreadLocal.withInitial { false }
+
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         log(Log.INFO, TAG, "Modern API ${getApiVersion()} loaded in ${param.processName}")
     }
@@ -84,6 +104,7 @@ class MainHook : XposedModule() {
         log(Log.INFO, TAG, "onPackageReady: ${param.packageName}")
 
         hookApplicationLifecycle()
+        hookSettingsActivities()
 
         hookedApkPath = param.applicationInfo.sourceDir
         runCatching {
@@ -112,24 +133,79 @@ class MainHook : XposedModule() {
         }
     }
 
+    private fun hookSettingsActivities() {
+        runCatching {
+            val onPostCreate = Activity::class.java.getDeclaredMethod("onPostCreate", Bundle::class.java)
+            hook(onPostCreate).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                val result = chain.proceed()
+                val activity = chain.thisObject as? Activity
+                if (activity != null && activity.javaClass.name in SETTING_ACTIVITIES) {
+                    injectSettingsEntry(activity)
+                }
+                result
+            }
+        }.onFailure {
+            log(Log.ERROR, TAG, "hookSettingsActivities failed", it)
+        }
+    }
+
+    private fun injectSettingsEntry(activity: Activity) {
+        val decor = activity.window?.decorView as? ViewGroup ?: return
+        if (decor.findViewWithTag<View>(ENTRY_TAG) != null) return
+
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).roundToInt()
+
+        val entryView = TextView(activity).apply {
+            tag = ENTRY_TAG
+            text = "光标调节"
+            textSize = 12f
+            setTextColor(Color.parseColor("#88666666"))
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#14000000"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#22000000"))
+            }
+            setOnClickListener {
+                val ctx = appContext ?: activity.applicationContext ?: activity
+                val prefs = ctx.getSharedPreferences(ModuleConfig.PREF_FILE, Context.MODE_PRIVATE)
+                SettingsUi.showEmbeddedDialog(activity, prefs) {
+                    ModuleConfig.loadFromPrefs(prefs)
+                }
+            }
+        }
+
+        val lp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.END
+        ).apply {
+            rightMargin = dp(16)
+            bottomMargin = dp(24)
+        }
+        decor.addView(entryView, lp)
+    }
+
     private fun captureAppContext(ctx: Context?) {
         if (ctx == null) return
         val app = ctx.applicationContext ?: ctx
         appContext = app
         ModuleConfig.loadFromPrefs(app.getSharedPreferences(ModuleConfig.PREF_FILE, Context.MODE_PRIVATE))
-        // Check if Tinker replaced or prepended classes in app.classLoader after onPackageReady
+
         val curCl = app.classLoader
         if (curCl != null && hookedApkPath.isNotEmpty()) {
             runCatching {
                 val targets = resolveTargetsWithFallback(hookedApkPath)
                 val currentListenerCls = curCl.loadClass(targets.listenerClass)
                 if (!hooksInstalled || currentListenerCls !== hookedListenerCls) {
-                    log(Log.INFO, TAG, "Re-installing hooks on post-attach ClassLoader (Tinker/updated): $curCl")
+                    log(Log.INFO, TAG, "Re-installing hooks on post-attach ClassLoader: $curCl")
                     hooksInstalled = false
                     installTargetHooks(curCl, hookedApkPath)
                 }
             }
         }
+
         if (!receiverRegistered) {
             synchronized(this) {
                 if (!receiverRegistered) {
@@ -161,10 +237,14 @@ class MainHook : XposedModule() {
         log(Log.INFO, TAG, "Resolved targets: $targets")
 
         val utilsCls = classLoader.loadClass(targets.utilsClass)
+        val dpConvertCls = classLoader.loadClass(targets.dpConvertClass)
         val listenerCls = classLoader.loadClass(targets.listenerClass)
 
         val triggerM = utilsCls.getDeclaredMethod(targets.triggerMethod).apply { isAccessible = true }
         val stepM = utilsCls.getDeclaredMethod(targets.stepMethod).apply { isAccessible = true }
+        val vertTriggerM = utilsCls.getDeclaredMethod(targets.vertTriggerMethod).apply { isAccessible = true }
+        val dpConvertM = dpConvertCls.getDeclaredMethod(targets.dpConvertMethod, Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }
         val moveM = listenerCls.getDeclaredMethod(
             targets.moveMethod,
             Int::class.javaPrimitiveType,
@@ -179,16 +259,19 @@ class MainHook : XposedModule() {
 
         val lastXField: Field = listenerCls.getDeclaredField(targets.lastXField).apply { isAccessible = true }
         val remXField: Field = listenerCls.getDeclaredField(targets.remainderXField).apply { isAccessible = true }
+        val lastYField: Field = listenerCls.getDeclaredField(targets.lastYField).apply { isAccessible = true }
+        val remYField: Field = listenerCls.getDeclaredField(targets.remainderYField).apply { isAccessible = true }
+        val vertTimeField: Field = listenerCls.getDeclaredField(targets.vertTimeField).apply { isAccessible = true }
         val anchorField: Field = listenerCls.getDeclaredField(targets.anchorViewField).apply { isAccessible = true }
 
-        // 1. Trigger threshold Y0()
+        // 1. Horizontal trigger threshold Y0()
         hook(triggerM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
             val ctx = appContext ?: return@intercept chain.proceed()
             val cfg = ModuleConfig.current()
             mmToPx(ctx, cfg.triggerMm).toInt().coerceAtLeast(1)
         }
 
-        // 2. Step size Z0()
+        // 2. Horizontal step size Z0()
         hook(stepM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
             val ctx = appContext ?: return@intercept chain.proceed()
             val cfg = ModuleConfig.current()
@@ -196,12 +279,36 @@ class MainHook : XposedModule() {
             mmToPx(ctx, stepMm).toInt().coerceAtLeast(1)
         }
 
-        // 3. Move handler e.h(rawX, ..., rawY, ...)
+        // 3. Vertical trigger threshold X0()
+        hook(vertTriggerM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+            val ctx = appContext ?: return@intercept chain.proceed()
+            val cfg = ModuleConfig.current()
+            mmToPx(ctx, cfg.vertTriggerMm).toInt().coerceAtLeast(1)
+        }
+
+        // 4. Vertical line step override (only active while inside e.h())
+        hook(dpConvertM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+            if (inMoveMethod.get() == true) {
+                val ctx = appContext
+                if (ctx != null) {
+                    val cfg = ModuleConfig.current()
+                    // e.h() multiplies this return value by 1.3; divide by 1.3 so final threshold == vertStepMm
+                    return@intercept (mmToPx(ctx, cfg.vertStepMm) / 1.3f).toInt().coerceAtLeast(1)
+                }
+            }
+            chain.proceed()
+        }
+
+        // 5. Move handler e.h(rawX, ..., rawY, ...)
         hook(moveM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
             val rawX = chain.getArg(0) as Int
+            val rawY = chain.getArg(2) as Int
             val lastX = lastXField.getInt(null)
             val remX = remXField.getInt(null)
+            val lastY = lastYField.getInt(null)
+            val remY = remYField.getInt(null)
             val dx = rawX - lastX
+            val dy = rawY - lastY
 
             val now = SystemClock.uptimeMillis()
             val dtSinceLast = now - lastMoveTimeMs
@@ -230,17 +337,34 @@ class MainHook : XposedModule() {
             lastMoveTimeMs = now
 
             val cfg = ModuleConfig.current()
-            if (cfg.clearRemainder && ((dx > 0 && remX < 0) || (dx < 0 && remX > 0))) {
-                remXField.setInt(null, 0)
+            if (cfg.clearRemainder) {
+                if ((dx > 0 && remX < 0) || (dx < 0 && remX > 0)) {
+                    remXField.setInt(null, 0)
+                }
+                if ((dy > 0 && remY < 0) || (dy < 0 && remY > 0)) {
+                    remYField.setInt(null, 0)
+                }
             }
+
+            // Remove 100ms vertical cooldown by clearing lastVertMoveTime (e.i) before e.h()
+            vertTimeField.setLong(null, 0L)
+
             val preTotalDx = dx + remXField.getInt(null)
 
-            val result = chain.proceed()
+            inMoveMethod.set(true)
+            val result = try {
+                chain.proceed()
+            } finally {
+                inMoveMethod.set(false)
+            }
 
             if (cfg.vibrateOnMove) {
                 val postRemX = remXField.getInt(null)
                 val postLastX = lastXField.getInt(null)
-                if (preTotalDx != postRemX || (rawX != lastX && postLastX == rawX && postRemX == 0 && preTotalDx == rawX - lastX)) {
+                val movedHoriz = preTotalDx != postRemX ||
+                    (rawX != lastX && postLastX == rawX && postRemX == 0 && preTotalDx == rawX - lastX)
+                val movedVert = vertTimeField.getLong(null) != 0L
+                if (movedHoriz || movedVert) {
                     val anchorView = anchorField.get(null) as? View
                     val ctx = anchorView?.context ?: appContext
                     if (ctx != null) {
@@ -251,7 +375,7 @@ class MainHook : XposedModule() {
             result
         }
 
-        // 4. Edge auto-repeat e.q(rawX)
+        // 6. Edge auto-repeat e.q(rawX)
         hook(edgeM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
             val rawX = chain.getArg(0) as Int
             val anchorView = anchorField.get(null) as? View ?: return@intercept chain.proceed()
@@ -276,10 +400,9 @@ class MainHook : XposedModule() {
             chain.proceed(arrayOf(mappedX))
         }
 
-        hookedClassLoader = classLoader
         hookedListenerCls = listenerCls
         hooksInstalled = true
-        log(Log.INFO, TAG, "All 4 hooks installed successfully on $classLoader")
+        log(Log.INFO, TAG, "All 6 hooks installed successfully on $classLoader")
     }
 
     private fun computeDynamicStepMm(velocityMmS: Float, cfg: ModuleConfig.Snapshot): Float {
@@ -328,11 +451,17 @@ class MainHook : XposedModule() {
             utilsClass = "com.tencent.wetype.plugin.hld.utils.l1",
             triggerMethod = "Y0",
             stepMethod = "Z0",
+            vertTriggerMethod = "X0",
+            dpConvertClass = "com.tencent.wetype.plugin.hld.utils.p1",
+            dpConvertMethod = "g0",
             listenerClass = "com.tencent.wetype.plugin.hld.key.e",
             moveMethod = "h",
             edgeMethod = "q",
             lastXField = "g",
             remainderXField = "j",
+            lastYField = "h",
+            remainderYField = "k",
+            vertTimeField = "i",
             anchorViewField = "d"
         )
         return runCatching {
@@ -355,14 +484,22 @@ class MainHook : XposedModule() {
             val u = prefs.getString("utilsClass", null)
             val t = prefs.getString("triggerMethod", null)
             val s = prefs.getString("stepMethod", null)
+            val vt = prefs.getString("vertTriggerMethod", null)
+            val dc = prefs.getString("dpConvertClass", null)
+            val dm = prefs.getString("dpConvertMethod", null)
             val l = prefs.getString("listenerClass", null)
             val m = prefs.getString("moveMethod", null)
             val e = prefs.getString("edgeMethod", null)
             val lx = prefs.getString("lastXField", null)
             val rx = prefs.getString("remainderXField", null)
+            val ly = prefs.getString("lastYField", null)
+            val ry = prefs.getString("remainderYField", null)
+            val vtf = prefs.getString("vertTimeField", null)
             val av = prefs.getString("anchorViewField", null)
-            if (u != null && t != null && s != null && l != null && m != null && e != null && lx != null && rx != null && av != null) {
-                return ResolvedTargets(u, t, s, l, m, e, lx, rx, av)
+            if (u != null && t != null && s != null && vt != null && dc != null && dm != null &&
+                l != null && m != null && e != null && lx != null && rx != null && ly != null && ry != null && vtf != null && av != null
+            ) {
+                return ResolvedTargets(u, t, s, vt, dc, dm, l, m, e, lx, rx, ly, ry, vtf, av)
             }
         }
 
@@ -375,6 +512,14 @@ class MainHook : XposedModule() {
             val stepM = bridge.findMethod {
                 matcher { usingStrings("getPercent5ScreenWidth ") }
             }.singleOrNull() ?: return null
+
+            val vertTriggerM = bridge.findMethod {
+                matcher { usingStrings("getMoveMinYDistance ") }
+            }.singleOrNull() ?: return null
+
+            val dpConvertM = vertTriggerM.invokes
+                .firstOrNull { it.paramCount == 1 && it.returnTypeName == "int" && it.paramTypeNames.firstOrNull() == "int" }
+                ?: return null
 
             val listenerCls = bridge.findClass {
                 matcher {
@@ -404,7 +549,12 @@ class MainHook : XposedModule() {
                 .map { it.field }
                 .filter { it.declaredClassName == listenerCls.name && it.typeName == "int" }
                 .distinctBy { it.name }
-            if (intFields.size < 2) return null
+            if (intFields.size < 4) return null
+
+            val vertTimeF = moveM.usingFields
+                .map { it.field }
+                .firstOrNull { it.declaredClassName == listenerCls.name && it.typeName == "long" }
+                ?: return null
 
             val resetM = listenerCls.findMethod {
                 matcher { usingStrings("reset mAnchorView:") }
@@ -418,11 +568,17 @@ class MainHook : XposedModule() {
                 utilsClass = triggerM.declaredClassName,
                 triggerMethod = triggerM.name,
                 stepMethod = stepM.name,
+                vertTriggerMethod = vertTriggerM.name,
+                dpConvertClass = dpConvertM.declaredClassName,
+                dpConvertMethod = dpConvertM.name,
                 listenerClass = listenerCls.name,
                 moveMethod = moveM.name,
                 edgeMethod = edgeM.name,
                 lastXField = intFields[0].name,
                 remainderXField = intFields[1].name,
+                lastYField = intFields[2].name,
+                remainderYField = intFields[3].name,
+                vertTimeField = vertTimeF.name,
                 anchorViewField = anchorField.name
             )
 
@@ -431,11 +587,17 @@ class MainHook : XposedModule() {
                 ?.putString("utilsClass", resolved.utilsClass)
                 ?.putString("triggerMethod", resolved.triggerMethod)
                 ?.putString("stepMethod", resolved.stepMethod)
+                ?.putString("vertTriggerMethod", resolved.vertTriggerMethod)
+                ?.putString("dpConvertClass", resolved.dpConvertClass)
+                ?.putString("dpConvertMethod", resolved.dpConvertMethod)
                 ?.putString("listenerClass", resolved.listenerClass)
                 ?.putString("moveMethod", resolved.moveMethod)
                 ?.putString("edgeMethod", resolved.edgeMethod)
                 ?.putString("lastXField", resolved.lastXField)
                 ?.putString("remainderXField", resolved.remainderXField)
+                ?.putString("lastYField", resolved.lastYField)
+                ?.putString("remainderYField", resolved.remainderYField)
+                ?.putString("vertTimeField", resolved.vertTimeField)
                 ?.putString("anchorViewField", resolved.anchorViewField)
                 ?.apply()
 
