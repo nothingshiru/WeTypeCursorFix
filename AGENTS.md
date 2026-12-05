@@ -17,4 +17,6 @@
 
 ## 5. Build & CI
 - When no local Android SDK (`ANDROID_HOME`) is available, build APKs via GitHub Actions (`.github/workflows/build.yml`) by pushing commits to `origin` (`https://github.com/nothingshiru/WeTypeCursorFix.git`).
+- A local copy of the target WeType APK may be placed at `reference/wetype.apk` (git-ignored) for offline DEX/signature inspection; never commit `.apk` binaries to Git.
+
 

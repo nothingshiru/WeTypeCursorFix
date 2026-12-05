@@ -1,0 +1,17 @@
+# Local reference binaries (e.g., target WeType APK for DEX inspection)
+reference/
+*.apk
+*.apks
+*.aab
+
+# Gradle & Android build outputs
+.gradle/
+build/
+app/build/
+local.properties
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
