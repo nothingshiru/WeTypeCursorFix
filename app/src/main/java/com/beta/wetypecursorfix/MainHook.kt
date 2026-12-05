@@ -20,14 +20,6 @@ class MainHook : IXposedHookLoadPackage {
         private const val TARGET_PKG = "com.tencent.wetype"
         private const val TAG = "WeTypeCursorFix"
         private const val PREF_NAME = "wetype_cursor_fix_dex_cache"
-
-        // Ergonomic physical constants (millimeters)
-        private const val TRIGGER_MM = 11.0f
-        private const val STEP_SLOW_MM = 3.5f
-        private const val STEP_FAST_MM = 1.6f
-        private const val VELOCITY_SLOW_MM_S = 45.0f
-        private const val VELOCITY_FAST_MM_S = 180.0f
-        private const val EDGE_MARGIN_MM = 7.0f
     }
 
     private data class ResolvedTargets(
@@ -82,19 +74,21 @@ class MainHook : IXposedHookLoadPackage {
         val remXField: Field = listenerCls.getDeclaredField(targets.remainderXField).apply { isAccessible = true }
         val anchorField: Field = listenerCls.getDeclaredField(targets.anchorViewField).apply { isAccessible = true }
 
-        // 1. Hook trigger threshold Y0() -> fixed ~11mm
+        // 1. Hook trigger threshold Y0() -> configurable physical mm
         XposedHelpers.findAndHookMethod(utilsCls, targets.triggerMethod, object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val ctx = AndroidAppHelper.currentApplication() ?: context
-                param.result = mmToPx(ctx, TRIGGER_MM).toInt().coerceAtLeast(1)
+                val cfg = ModuleConfig.getSnapshot()
+                param.result = mmToPx(ctx, cfg.triggerMm).toInt().coerceAtLeast(1)
             }
         })
 
-        // 2. Hook horizontal step Z0() -> variable-speed physical mm/char
+        // 2. Hook horizontal step Z0() -> configurable slow/fast physical mm/char
         XposedHelpers.findAndHookMethod(utilsCls, targets.stepMethod, object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val ctx = AndroidAppHelper.currentApplication() ?: context
-                val stepMm = computeDynamicStepMm(smoothedVelocityMmS)
+                val cfg = ModuleConfig.getSnapshot()
+                val stepMm = computeDynamicStepMm(smoothedVelocityMmS, cfg)
                 param.result = mmToPx(ctx, stepMm).toInt().coerceAtLeast(1)
             }
         })
@@ -126,8 +120,8 @@ class MainHook : IXposedHookLoadPackage {
                     }
                     lastMoveTimeMs = now
 
-                    // Clear accumulated remainder on direction reversal
-                    if ((dx > 0 && remX < 0) || (dx < 0 && remX > 0)) {
+                    val cfg = ModuleConfig.getSnapshot()
+                    if (cfg.clearRemainder && ((dx > 0 && remX < 0) || (dx < 0 && remX > 0))) {
                         remXField.setInt(null, 0)
                     }
                 }
@@ -152,8 +146,9 @@ class MainHook : IXposedHookLoadPackage {
                     val right = left + width
 
                     val ctx = anchorView.context ?: context
+                    val cfg = ModuleConfig.getSnapshot()
                     val screenWidth = ctx.resources.displayMetrics.widthPixels
-                    val edgeMargin = minOf(mmToPx(ctx, EDGE_MARGIN_MM), width * 0.10f)
+                    val edgeMargin = minOf(mmToPx(ctx, cfg.edgeMarginMm), width * 0.15f)
 
                     param.args[0] = when {
                         rawX < left + edgeMargin -> 0
@@ -165,16 +160,16 @@ class MainHook : IXposedHookLoadPackage {
         )
     }
 
-    private fun computeDynamicStepMm(velocityMmS: Float): Float {
-        if (velocityMmS <= VELOCITY_SLOW_MM_S) return STEP_SLOW_MM
-        if (velocityMmS >= VELOCITY_FAST_MM_S) return STEP_FAST_MM
-        val t = (velocityMmS - VELOCITY_SLOW_MM_S) / (VELOCITY_FAST_MM_S - VELOCITY_SLOW_MM_S)
-        return STEP_SLOW_MM + (STEP_FAST_MM - STEP_SLOW_MM) * t
+    private fun computeDynamicStepMm(velocityMmS: Float, cfg: ModuleConfig.Snapshot): Float {
+        if (!cfg.variableSpeed) return cfg.stepSlowMm
+        if (velocityMmS <= cfg.velSlowMmS) return cfg.stepSlowMm
+        if (velocityMmS >= cfg.velFastMmS) return cfg.stepFastMm
+        val t = (velocityMmS - cfg.velSlowMmS) / (cfg.velFastMmS - cfg.velSlowMmS)
+        return cfg.stepSlowMm + (cfg.stepFastMm - cfg.stepSlowMm) * t
     }
 
     private fun mmToPx(context: Context, mm: Float): Float {
         val dm = context.resources.displayMetrics
-        // Guard against bogus xdpi reported by some devices; fallback to dp (~6.3 dp/mm)
         return if (dm.xdpi in 100.0f..800.0f) {
             TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_MM, mm, dm)
         } else {
@@ -239,7 +234,6 @@ class MainHook : IXposedHookLoadPackage {
                 }
             }.singleOrNull() ?: return null
 
-            // In moveM (e.h), the first two int static fields of listenerCls accessed are lastX (g) and remainderX (j)
             val intFields = moveM.usingFields
                 .map { it.field }
                 .filter { it.declaredClassName == listenerCls.name && it.typeName == "int" }
