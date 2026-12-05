@@ -4,7 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -12,25 +16,19 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
 
     private lateinit var prefs: SharedPreferences
-    private var worldReadableOk = false
     private val refreshers = mutableListOf<() -> Unit>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        @Suppress("DEPRECATION")
-        prefs = try {
-            worldReadableOk = true
-            getSharedPreferences(ModuleConfig.PREF_FILE, Context.MODE_WORLD_READABLE)
-        } catch (_: SecurityException) {
-            worldReadableOk = false
-            getSharedPreferences(ModuleConfig.PREF_FILE, Context.MODE_PRIVATE)
-        }
+        prefs = getSharedPreferences(ModuleConfig.PREF_FILE, Context.MODE_PRIVATE)
+        ModuleConfig.broadcastToTarget(this, prefs)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -44,13 +42,9 @@ class MainActivity : Activity() {
         })
 
         root.addView(TextView(this).apply {
-            text = if (worldReadableOk) {
-                "LSPosed New XSharedPreferences 已就绪，调整后在微信输入法中实时生效。"
-            } else {
-                "提示：请在 LSPosed 中启用本模块（否则无法跨进程读取配置）。"
-            }
+            text = "调整滑块后会立即同步到微信输入法（需在 LSPosed 中启用本模块并勾选微信输入法）。"
             textSize = 13f
-            setTextColor(if (worldReadableOk) Color.parseColor("#2E7D32") else Color.parseColor("#C62828"))
+            setTextColor(Color.parseColor("#2E7D32"))
             setPadding(0, dp(6), 0, dp(16))
         })
 
@@ -157,19 +151,19 @@ class MainActivity : Activity() {
             setOnClickListener {
                 runCatching {
                     val ms = prefs.getFloat(ModuleConfig.KEY_VIBRATE_MS, ModuleConfig.DEFAULT_VIBRATE_MS).toLong().coerceIn(5L, 50L)
-                    val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                        getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+                    val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        getSystemService(VibratorManager::class.java)?.defaultVibrator
                     } else {
                         @Suppress("DEPRECATION")
-                        getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                        getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
                     }
                     if (vibrator != null && vibrator.hasVibrator()) {
-                        vibrator.vibrate(android.os.VibrationEffect.createOneShot(ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                        vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
                     } else {
-                        android.widget.Toast.makeText(this@MainActivity, "设备无振动器或未授权", android.widget.Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, "设备无振动器或未授权", Toast.LENGTH_SHORT).show()
                     }
                 }.onFailure {
-                    android.widget.Toast.makeText(this@MainActivity, "振动失败: ${it.message}", android.widget.Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "振动失败: ${it.message}", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -184,12 +178,14 @@ class MainActivity : Activity() {
             setOnClickListener {
                 prefs.edit().clear().apply()
                 refreshers.forEach { it() }
+                ModuleConfig.broadcastToTarget(this@MainActivity, prefs)
+                Toast.makeText(this@MainActivity, "已恢复默认并同步", Toast.LENGTH_SHORT).show()
             }
         }
         val btnLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(20) }
+        ).apply { topMargin = dp(12) }
         root.addView(resetBtn, btnLp)
 
         setContentView(ScrollView(this).apply { addView(root) })
@@ -233,6 +229,7 @@ class MainActivity : Activity() {
                 updateText(value)
                 if (fromUser) {
                     prefs.edit().putFloat(key, value).apply()
+                    ModuleConfig.broadcastToTarget(this@MainActivity, prefs)
                 }
             }
 
@@ -264,6 +261,7 @@ class MainActivity : Activity() {
             sw.isChecked = prefs.getBoolean(key, defaultVal)
             sw.setOnCheckedChangeListener { _, isChecked ->
                 prefs.edit().putBoolean(key, isChecked).apply()
+                ModuleConfig.broadcastToTarget(this@MainActivity, prefs)
             }
         }
         syncFromPrefs()

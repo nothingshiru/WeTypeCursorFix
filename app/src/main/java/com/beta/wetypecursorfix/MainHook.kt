@@ -1,30 +1,32 @@
 package com.beta.wetypecursorfix
 
-import android.app.AndroidAppHelper
+import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.view.View
-import de.robv.android.xposed.IXposedHookLoadPackage
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
-import de.robv.android.xposed.callbacks.XC_LoadPackage
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
 import kotlin.math.abs
 
-class MainHook : IXposedHookLoadPackage {
+class MainHook : XposedModule() {
 
     companion object {
-        private const val TARGET_PKG = "com.tencent.wetype"
+        private const val TARGET_PKG = ModuleConfig.TARGET_PKG
         private const val TAG = "WeTypeCursorFix"
-        private const val PREF_NAME = "wetype_cursor_fix_dex_cache"
+        private const val DEX_CACHE_PREF = "wetype_cursor_fix_dex_cache"
     }
 
     private data class ResolvedTargets(
@@ -40,6 +42,15 @@ class MainHook : IXposedHookLoadPackage {
     )
 
     @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var receiverRegistered = false
+
+    @Volatile
+    private var hooksInstalled = false
+
+    @Volatile
     private var smoothedVelocityMmS = 0.0f
 
     @Volatile
@@ -51,164 +62,195 @@ class MainHook : IXposedHookLoadPackage {
     @Volatile
     private var lastMoveTimeMs = 0L
 
-    override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        if (lpparam.packageName != TARGET_PKG) return
-        XposedBridge.log("$TAG: handleLoadPackage pkg=${lpparam.packageName} proc=${lpparam.processName}")
+    override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
+        log(Log.INFO, TAG, "Modern API ${getApiVersion()} loaded in ${param.processName}")
+    }
 
-        val ok = runCatching {
-            initHooks(lpparam.classLoader, lpparam.appInfo.sourceDir)
-            true
+    override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
+        if (param.packageName != TARGET_PKG) return
+        log(Log.INFO, TAG, "onPackageReady: ${param.packageName}")
+
+        hookApplicationLifecycle()
+
+        runCatching {
+            installTargetHooks(param.classLoader, param.applicationInfo.sourceDir)
         }.onFailure {
-            XposedBridge.log("$TAG: direct initHooks failed (${it.javaClass.simpleName}: ${it.message}), will retry on Instrumentation")
-        }.getOrDefault(false)
-
-        if (!ok) {
-            val instCls = XposedHelpers.findClass("android.app.Instrumentation", lpparam.classLoader)
-            XposedBridge.hookAllMethods(instCls, "callApplicationOnCreate", object : XC_MethodHook() {
-                private var retried = false
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (retried) return
-                    retried = true
-                    val app = param.args.firstOrNull() as? Context ?: return
-                    runCatching {
-                        initHooks(app.classLoader, lpparam.appInfo.sourceDir)
-                    }.onFailure {
-                        XposedBridge.log("$TAG: retry initHooks failed: ${it.stackTraceToString()}")
-                    }
-                }
-            })
+            log(Log.ERROR, TAG, "installTargetHooks in onPackageReady failed", it)
         }
     }
 
-    private fun initHooks(classLoader: ClassLoader, apkPath: String) {
-        val targets = resolveTargetsWithFallback(apkPath)
-        XposedBridge.log("$TAG: using targets: $targets")
+    private fun hookApplicationLifecycle() {
+        runCatching {
+            val attachMethod = Application::class.java.getDeclaredMethod("attach", Context::class.java)
+            hook(attachMethod).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                val result = chain.proceed()
+                captureAppContext(chain.thisObject as? Context ?: chain.getArg(0) as? Context)
+                result
+            }
+            val onCreateMethod = Application::class.java.getDeclaredMethod("onCreate")
+            hook(onCreateMethod).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                val result = chain.proceed()
+                captureAppContext(chain.thisObject as? Context)
+                result
+            }
+        }.onFailure {
+            log(Log.ERROR, TAG, "hookApplicationLifecycle failed", it)
+        }
+    }
 
-        val utilsCls = XposedHelpers.findClass(targets.utilsClass, classLoader)
-        val listenerCls = XposedHelpers.findClass(targets.listenerClass, classLoader)
+    private fun captureAppContext(ctx: Context?) {
+        if (ctx == null) return
+        val app = ctx.applicationContext ?: ctx
+        appContext = app
+        ModuleConfig.loadFromPrefs(app.getSharedPreferences(ModuleConfig.PREF_FILE, Context.MODE_PRIVATE))
+        if (!receiverRegistered) {
+            synchronized(this) {
+                if (!receiverRegistered) {
+                    val receiver = object : BroadcastReceiver() {
+                        override fun onReceive(context: Context, intent: Intent) {
+                            if (intent.action == ModuleConfig.ACTION_UPDATE_CONFIG) {
+                                ModuleConfig.applyIntent(context, intent)
+                                log(Log.INFO, TAG, "Config updated via broadcast: ${ModuleConfig.current()}")
+                            }
+                        }
+                    }
+                    val filter = IntentFilter(ModuleConfig.ACTION_UPDATE_CONFIG)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                    } else {
+                        @Suppress("UnspecifiedRegisterReceiverFlag")
+                        app.registerReceiver(receiver, filter)
+                    }
+                    receiverRegistered = true
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    private fun installTargetHooks(classLoader: ClassLoader, apkPath: String) {
+        if (hooksInstalled) return
+        val targets = resolveTargetsWithFallback(apkPath)
+        log(Log.INFO, TAG, "Resolved targets: $targets")
+
+        val utilsCls = classLoader.loadClass(targets.utilsClass)
+        val listenerCls = classLoader.loadClass(targets.listenerClass)
+
+        val triggerM = utilsCls.getDeclaredMethod(targets.triggerMethod).apply { isAccessible = true }
+        val stepM = utilsCls.getDeclaredMethod(targets.stepMethod).apply { isAccessible = true }
+        val moveM = listenerCls.getDeclaredMethod(
+            targets.moveMethod,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType
+        ).apply { isAccessible = true }
+        val edgeM = listenerCls.getDeclaredMethod(
+            targets.edgeMethod,
+            Int::class.javaPrimitiveType
+        ).apply { isAccessible = true }
 
         val lastXField: Field = listenerCls.getDeclaredField(targets.lastXField).apply { isAccessible = true }
         val remXField: Field = listenerCls.getDeclaredField(targets.remainderXField).apply { isAccessible = true }
         val anchorField: Field = listenerCls.getDeclaredField(targets.anchorViewField).apply { isAccessible = true }
 
-        // 1. Hook trigger threshold Y0() -> configurable physical mm
-        XposedHelpers.findAndHookMethod(utilsCls, targets.triggerMethod, object : XC_MethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
-                val ctx = AndroidAppHelper.currentApplication() ?: return
-                val cfg = ModuleConfig.getSnapshot()
-                param.result = mmToPx(ctx, cfg.triggerMm).toInt().coerceAtLeast(1)
-            }
-        })
+        // 1. Trigger threshold Y0()
+        hook(triggerM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+            val ctx = appContext ?: return@intercept chain.proceed()
+            val cfg = ModuleConfig.current()
+            mmToPx(ctx, cfg.triggerMm).toInt().coerceAtLeast(1)
+        }
 
-        // 2. Hook horizontal step Z0() -> configurable slow/fast physical mm/char
-        XposedHelpers.findAndHookMethod(utilsCls, targets.stepMethod, object : XC_MethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
-                val ctx = AndroidAppHelper.currentApplication() ?: return
-                val cfg = ModuleConfig.getSnapshot()
-                val stepMm = computeDynamicStepMm(smoothedVelocityMmS, cfg)
-                param.result = mmToPx(ctx, stepMm).toInt().coerceAtLeast(1)
-            }
-        })
+        // 2. Step size Z0()
+        hook(stepM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+            val ctx = appContext ?: return@intercept chain.proceed()
+            val cfg = ModuleConfig.current()
+            val stepMm = computeDynamicStepMm(smoothedVelocityMmS, cfg)
+            mmToPx(ctx, stepMm).toInt().coerceAtLeast(1)
+        }
 
-        // 3. Hook e.h(int rawX, int, int rawY, int) -> track velocity & clear remainderX on reversal
-        XposedHelpers.findAndHookMethod(
-            listenerCls,
-            targets.moveMethod,
-            Int::class.javaPrimitiveType,
-            Int::class.javaPrimitiveType,
-            Int::class.javaPrimitiveType,
-            Int::class.javaPrimitiveType,
-            object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val rawX = param.args[0] as Int
-                    val lastX = lastXField.getInt(null)
-                    val remX = remXField.getInt(null)
-                    val dx = rawX - lastX
+        // 3. Move handler e.h(rawX, ..., rawY, ...)
+        hook(moveM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+            val rawX = chain.getArg(0) as Int
+            val lastX = lastXField.getInt(null)
+            val remX = remXField.getInt(null)
+            val dx = rawX - lastX
 
-                    val now = SystemClock.uptimeMillis()
-                    val dtSinceLast = now - lastMoveTimeMs
-                    if (lastMoveTimeMs == 0L || dtSinceLast > 150L) {
-                        smoothedVelocityMmS = 0.0f
-                        windowStartTimeMs = now
-                        windowAccumDx = abs(dx)
-                    } else {
-                        windowAccumDx += abs(dx)
-                        val windowDt = now - windowStartTimeMs
-                        if (windowDt >= 8L) {
-                            val ctx = AndroidAppHelper.currentApplication()
-                            if (ctx != null) {
-                                val pxPerMm = mmToPx(ctx, 1.0f).coerceAtLeast(1.0f)
-                                val instantMmS = (windowAccumDx / pxPerMm) / (windowDt / 1000.0f)
-                                smoothedVelocityMmS = if (instantMmS >= smoothedVelocityMmS) {
-                                    smoothedVelocityMmS * 0.2f + instantMmS * 0.8f
-                                } else {
-                                    smoothedVelocityMmS * 0.7f + instantMmS * 0.3f
-                                }
-                            }
-                            windowStartTimeMs = now
-                            windowAccumDx = 0
+            val now = SystemClock.uptimeMillis()
+            val dtSinceLast = now - lastMoveTimeMs
+            if (lastMoveTimeMs == 0L || dtSinceLast > 150L) {
+                smoothedVelocityMmS = 0.0f
+                windowStartTimeMs = now
+                windowAccumDx = abs(dx)
+            } else {
+                windowAccumDx += abs(dx)
+                val windowDt = now - windowStartTimeMs
+                if (windowDt >= 8L) {
+                    val ctx = appContext
+                    if (ctx != null) {
+                        val pxPerMm = mmToPx(ctx, 1.0f).coerceAtLeast(1.0f)
+                        val instantMmS = (windowAccumDx / pxPerMm) / (windowDt / 1000.0f)
+                        smoothedVelocityMmS = if (instantMmS >= smoothedVelocityMmS) {
+                            smoothedVelocityMmS * 0.2f + instantMmS * 0.8f
+                        } else {
+                            smoothedVelocityMmS * 0.7f + instantMmS * 0.3f
                         }
                     }
-                    lastMoveTimeMs = now
-
-                    val cfg = ModuleConfig.getSnapshot()
-                    if (cfg.clearRemainder && ((dx > 0 && remX < 0) || (dx < 0 && remX > 0))) {
-                        remXField.setInt(null, 0)
-                    }
-                    param.setObjectExtra("preLastX", lastX)
-                    param.setObjectExtra("preTotalDx", dx + remXField.getInt(null))
+                    windowStartTimeMs = now
+                    windowAccumDx = 0
                 }
+            }
+            lastMoveTimeMs = now
 
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val cfg = ModuleConfig.getSnapshot()
-                    if (!cfg.vibrateOnMove) return
-                    val rawX = param.args[0] as Int
-                    val preLastX = param.getObjectExtra("preLastX") as? Int ?: return
-                    val preTotalDx = param.getObjectExtra("preTotalDx") as? Int ?: return
-                    val postRemX = remXField.getInt(null)
-                    val postLastX = lastXField.getInt(null)
-                    if (preTotalDx != postRemX || (rawX != preLastX && postLastX == rawX && postRemX == 0 && preTotalDx == rawX - preLastX)) {
-                        val anchorView = anchorField.get(null) as? View
-                        val ctx = anchorView?.context ?: AndroidAppHelper.currentApplication()
-                        if (ctx != null) {
-                            triggerVibrate(ctx, anchorView, cfg.vibrateMs)
-                        }
+            val cfg = ModuleConfig.current()
+            if (cfg.clearRemainder && ((dx > 0 && remX < 0) || (dx < 0 && remX > 0))) {
+                remXField.setInt(null, 0)
+            }
+            val preTotalDx = dx + remXField.getInt(null)
+
+            val result = chain.proceed()
+
+            if (cfg.vibrateOnMove) {
+                val postRemX = remXField.getInt(null)
+                val postLastX = lastXField.getInt(null)
+                if (preTotalDx != postRemX || (rawX != lastX && postLastX == rawX && postRemX == 0 && preTotalDx == rawX - lastX)) {
+                    val anchorView = anchorField.get(null) as? View
+                    val ctx = anchorView?.context ?: appContext
+                    if (ctx != null) {
+                        triggerVibrate(ctx, anchorView, cfg.vibrateMs)
                     }
                 }
             }
-        )
+            result
+        }
 
-        // 4. Hook e.q(int rawX) -> remap screen edge check to keyboard View bounds
-        XposedHelpers.findAndHookMethod(
-            listenerCls,
-            targets.edgeMethod,
-            Int::class.javaPrimitiveType,
-            object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val rawX = param.args[0] as Int
-                    val anchorView = anchorField.get(null) as? View ?: return
-                    val width = anchorView.width
-                    if (width <= 0) return
+        // 4. Edge auto-repeat e.q(rawX)
+        hook(edgeM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+            val rawX = chain.getArg(0) as Int
+            val anchorView = anchorField.get(null) as? View ?: return@intercept chain.proceed()
+            val width = anchorView.width
+            if (width <= 0) return@intercept chain.proceed()
 
-                    val loc = IntArray(2)
-                    anchorView.getLocationOnScreen(loc)
-                    val left = loc[0]
-                    val right = left + width
+            val loc = IntArray(2)
+            anchorView.getLocationOnScreen(loc)
+            val left = loc[0]
+            val right = left + width
 
-                    val ctx = anchorView.context ?: AndroidAppHelper.currentApplication() ?: return
-                    val cfg = ModuleConfig.getSnapshot()
-                    val screenWidth = ctx.resources.displayMetrics.widthPixels
-                    val edgeMargin = minOf(mmToPx(ctx, cfg.edgeMarginMm), width * 0.15f)
+            val ctx = anchorView.context ?: appContext ?: return@intercept chain.proceed()
+            val cfg = ModuleConfig.current()
+            val screenWidth = ctx.resources.displayMetrics.widthPixels
+            val edgeMargin = minOf(mmToPx(ctx, cfg.edgeMarginMm), width * 0.15f)
 
-                    param.args[0] = when {
-                        rawX < left + edgeMargin -> 0
-                        rawX > right - edgeMargin -> screenWidth
-                        else -> screenWidth / 2
-                    }
-                }
+            val mappedX = when {
+                rawX < left + edgeMargin -> 0
+                rawX > right - edgeMargin -> screenWidth
+                else -> screenWidth / 2
             }
-        )
-        XposedBridge.log("$TAG: all 4 hooks installed successfully")
+            chain.proceed(arrayOf(mappedX))
+        }
+
+        hooksInstalled = true
+        log(Log.INFO, TAG, "All 4 hooks installed successfully")
     }
 
     private fun computeDynamicStepMm(velocityMmS: Float, cfg: ModuleConfig.Snapshot): Float {
@@ -216,7 +258,6 @@ class MainHook : IXposedHookLoadPackage {
         if (velocityMmS <= cfg.velSlowMmS) return cfg.stepSlowMm
         if (velocityMmS >= cfg.velFastMmS) return cfg.stepFastMm
         val t = (velocityMmS - cfg.velSlowMmS) / (cfg.velFastMmS - cfg.velSlowMmS)
-        // Ease-in curve so slow precision stays steady and fast swipes accelerate noticeably
         val curved = t * t
         return cfg.stepSlowMm + (cfg.stepFastMm - cfg.stepSlowMm) * curved
     }
@@ -264,14 +305,13 @@ class MainHook : IXposedHookLoadPackage {
         return runCatching {
             resolveTargets(apkPath) ?: fallback402
         }.onFailure {
-            XposedBridge.log("$TAG: DexKit resolve failed, using 4.0.2 fallback: ${it.message}")
+            log(Log.WARN, TAG, "DexKit resolve failed, using 4.0.2 fallback: ${it.message}")
         }.getOrDefault(fallback402)
     }
 
     private fun resolveTargets(apkPath: String): ResolvedTargets? {
-        val ctx = AndroidAppHelper.currentApplication()
-        val prefs = ctx?.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        @Suppress("DEPRECATION")
+        val ctx = appContext
+        val prefs = ctx?.getSharedPreferences(DEX_CACHE_PREF, Context.MODE_PRIVATE)
         val verCode = if (ctx != null) {
             runCatching {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode

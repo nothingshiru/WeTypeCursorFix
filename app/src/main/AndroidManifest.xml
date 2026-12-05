@@ -5,19 +5,6 @@
     <application
         android:allowBackup="false"
         android:label="@string/app_name">
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-        <meta-data
-            android:name="xposeddescription"
-            android:value="优化微信输入法滑动移动光标体验：固定物理尺寸、变速滑动、换向清零、悬浮边缘连跳" />
-        <meta-data
-            android:name="xposedminversion"
-            android:value="93" />
-        <meta-data
-            android:name="xposedscope"
-            android:resource="@array/xposed_scope" />
-
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -25,7 +12,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
             </intent-filter>
         </activity>
     </application>

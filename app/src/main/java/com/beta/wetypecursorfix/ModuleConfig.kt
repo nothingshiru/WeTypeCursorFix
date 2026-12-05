@@ -1,10 +1,13 @@
 package com.beta.wetypecursorfix
 
-import de.robv.android.xposed.XSharedPreferences
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
 
 object ModuleConfig {
-    const val MODULE_PKG = "com.beta.wetypecursorfix"
+    const val TARGET_PKG = "com.tencent.wetype"
     const val PREF_FILE = "wetype_cursor_settings"
+    const val ACTION_UPDATE_CONFIG = "com.beta.wetypecursorfix.UPDATE_CONFIG"
 
     const val KEY_TRIGGER_MM = "trigger_mm"
     const val KEY_STEP_SLOW_MM = "step_slow_mm"
@@ -29,39 +32,29 @@ object ModuleConfig {
     const val DEFAULT_VIBRATE_MS = 12.0f
 
     data class Snapshot(
-        val triggerMm: Float,
-        val stepSlowMm: Float,
-        val stepFastMm: Float,
-        val velSlowMmS: Float,
-        val velFastMmS: Float,
-        val edgeMarginMm: Float,
-        val variableSpeed: Boolean,
-        val clearRemainder: Boolean,
-        val vibrateOnMove: Boolean,
-        val vibrateMs: Long
+        val triggerMm: Float = DEFAULT_TRIGGER_MM,
+        val stepSlowMm: Float = DEFAULT_STEP_SLOW_MM,
+        val stepFastMm: Float = DEFAULT_STEP_FAST_MM,
+        val velSlowMmS: Float = DEFAULT_VEL_SLOW_MM_S,
+        val velFastMmS: Float = DEFAULT_VEL_FAST_MM_S,
+        val edgeMarginMm: Float = DEFAULT_EDGE_MARGIN_MM,
+        val variableSpeed: Boolean = DEFAULT_VARIABLE_SPEED,
+        val clearRemainder: Boolean = DEFAULT_CLEAR_REMAINDER,
+        val vibrateOnMove: Boolean = DEFAULT_VIBRATE_ON_MOVE,
+        val vibrateMs: Long = DEFAULT_VIBRATE_MS.toLong()
     )
 
-    private var xPrefs: XSharedPreferences? = null
-    private var lastReloadMs = 0L
+    @Volatile
+    private var cachedSnapshot: Snapshot = Snapshot()
 
-    @Synchronized
-    fun getSnapshot(): Snapshot {
-        val prefs = xPrefs ?: XSharedPreferences(MODULE_PKG, PREF_FILE).also {
-            it.makeWorldReadable()
-            xPrefs = it
-        }
-        val now = System.currentTimeMillis()
-        if (now - lastReloadMs > 800L) {
-            lastReloadMs = now
-            if (prefs.hasFileChanged()) {
-                prefs.reload()
-            }
-        }
+    fun current(): Snapshot = cachedSnapshot
+
+    fun loadFromPrefs(prefs: SharedPreferences): Snapshot {
         val slow = prefs.getFloat(KEY_STEP_SLOW_MM, DEFAULT_STEP_SLOW_MM).coerceIn(1.0f, 10.0f)
         val fast = prefs.getFloat(KEY_STEP_FAST_MM, DEFAULT_STEP_FAST_MM).coerceIn(0.3f, slow)
         val vSlow = prefs.getFloat(KEY_VEL_SLOW_MM_S, DEFAULT_VEL_SLOW_MM_S).coerceIn(5.0f, 150.0f)
         val vFast = prefs.getFloat(KEY_VEL_FAST_MM_S, DEFAULT_VEL_FAST_MM_S).coerceIn(vSlow + 15.0f, 500.0f)
-        return Snapshot(
+        val snap = Snapshot(
             triggerMm = prefs.getFloat(KEY_TRIGGER_MM, DEFAULT_TRIGGER_MM).coerceIn(2.0f, 25.0f),
             stepSlowMm = slow,
             stepFastMm = fast,
@@ -73,5 +66,41 @@ object ModuleConfig {
             vibrateOnMove = prefs.getBoolean(KEY_VIBRATE_ON_MOVE, DEFAULT_VIBRATE_ON_MOVE),
             vibrateMs = prefs.getFloat(KEY_VIBRATE_MS, DEFAULT_VIBRATE_MS).toLong().coerceIn(5L, 50L)
         )
+        cachedSnapshot = snap
+        return snap
+    }
+
+    fun applyIntent(context: Context, intent: Intent): Snapshot {
+        val prefs = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putFloat(KEY_TRIGGER_MM, intent.getFloatExtra(KEY_TRIGGER_MM, DEFAULT_TRIGGER_MM))
+            .putFloat(KEY_STEP_SLOW_MM, intent.getFloatExtra(KEY_STEP_SLOW_MM, DEFAULT_STEP_SLOW_MM))
+            .putFloat(KEY_STEP_FAST_MM, intent.getFloatExtra(KEY_STEP_FAST_MM, DEFAULT_STEP_FAST_MM))
+            .putFloat(KEY_VEL_SLOW_MM_S, intent.getFloatExtra(KEY_VEL_SLOW_MM_S, DEFAULT_VEL_SLOW_MM_S))
+            .putFloat(KEY_VEL_FAST_MM_S, intent.getFloatExtra(KEY_VEL_FAST_MM_S, DEFAULT_VEL_FAST_MM_S))
+            .putFloat(KEY_EDGE_MARGIN_MM, intent.getFloatExtra(KEY_EDGE_MARGIN_MM, DEFAULT_EDGE_MARGIN_MM))
+            .putBoolean(KEY_VARIABLE_SPEED, intent.getBooleanExtra(KEY_VARIABLE_SPEED, DEFAULT_VARIABLE_SPEED))
+            .putBoolean(KEY_CLEAR_REMAINDER, intent.getBooleanExtra(KEY_CLEAR_REMAINDER, DEFAULT_CLEAR_REMAINDER))
+            .putBoolean(KEY_VIBRATE_ON_MOVE, intent.getBooleanExtra(KEY_VIBRATE_ON_MOVE, DEFAULT_VIBRATE_ON_MOVE))
+            .putFloat(KEY_VIBRATE_MS, intent.getFloatExtra(KEY_VIBRATE_MS, DEFAULT_VIBRATE_MS))
+            .apply()
+        return loadFromPrefs(prefs)
+    }
+
+    fun broadcastToTarget(context: Context, prefs: SharedPreferences) {
+        val intent = Intent(ACTION_UPDATE_CONFIG).apply {
+            setPackage(TARGET_PKG)
+            putExtra(KEY_TRIGGER_MM, prefs.getFloat(KEY_TRIGGER_MM, DEFAULT_TRIGGER_MM))
+            putExtra(KEY_STEP_SLOW_MM, prefs.getFloat(KEY_STEP_SLOW_MM, DEFAULT_STEP_SLOW_MM))
+            putExtra(KEY_STEP_FAST_MM, prefs.getFloat(KEY_STEP_FAST_MM, DEFAULT_STEP_FAST_MM))
+            putExtra(KEY_VEL_SLOW_MM_S, prefs.getFloat(KEY_VEL_SLOW_MM_S, DEFAULT_VEL_SLOW_MM_S))
+            putExtra(KEY_VEL_FAST_MM_S, prefs.getFloat(KEY_VEL_FAST_MM_S, DEFAULT_VEL_FAST_MM_S))
+            putExtra(KEY_EDGE_MARGIN_MM, prefs.getFloat(KEY_EDGE_MARGIN_MM, DEFAULT_EDGE_MARGIN_MM))
+            putExtra(KEY_VARIABLE_SPEED, prefs.getBoolean(KEY_VARIABLE_SPEED, DEFAULT_VARIABLE_SPEED))
+            putExtra(KEY_CLEAR_REMAINDER, prefs.getBoolean(KEY_CLEAR_REMAINDER, DEFAULT_CLEAR_REMAINDER))
+            putExtra(KEY_VIBRATE_ON_MOVE, prefs.getBoolean(KEY_VIBRATE_ON_MOVE, DEFAULT_VIBRATE_ON_MOVE))
+            putExtra(KEY_VIBRATE_MS, prefs.getFloat(KEY_VIBRATE_MS, DEFAULT_VIBRATE_MS))
+        }
+        context.sendBroadcast(intent)
     }
 }
