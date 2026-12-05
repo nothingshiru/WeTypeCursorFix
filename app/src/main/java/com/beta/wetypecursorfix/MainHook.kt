@@ -161,53 +161,102 @@ class MainHook : XposedModule() {
         val decor = activity.window?.decorView as? ViewGroup ?: return
         if (decor.findViewWithTag<View>(ENTRY_TAG) != null) return
 
-        val density = activity.resources.displayMetrics.density
-        fun dp(v: Int): Int = (v * density).roundToInt()
+        fun tryAttach(attempt: Int) {
+            if (activity.isFinishing || activity.isDestroyed) return
+            if (decor.findViewWithTag<View>(ENTRY_TAG) != null) return
 
-        val entryCard = SettingsUi.buildNativeEntryCard(activity) {
-            openEmbeddedSettings(activity)
-        }.apply {
-            tag = ENTRY_TAG
-        }
-
-        val nativeContainer = findNativeScrollContainer(decor)
-        if (nativeContainer != null) {
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                leftMargin = dp(16)
-                rightMargin = dp(16)
-                topMargin = dp(12)
-                bottomMargin = dp(8)
+            val scrollView = findFirstScrollView(decor)
+            val contentGroup = scrollView?.getChildAt(0) as? ViewGroup
+            if (scrollView == null || contentGroup == null || contentGroup.childCount == 0) {
+                if (attempt < 25) {
+                    decor.postDelayed({ tryAttach(attempt + 1) }, 120L)
+                }
+                return
             }
-            nativeContainer.addView(entryCard, 0, lp)
-            return
-        }
 
-        val lp = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM
-        ).apply {
-            leftMargin = dp(16)
-            rightMargin = dp(16)
-            bottomMargin = dp(24)
-        }
-        decor.addView(entryCard, lp)
-    }
+            val density = activity.resources.displayMetrics.density
+            fun dp(v: Int): Int = (v * density).roundToInt()
 
-    private fun findNativeScrollContainer(root: ViewGroup): LinearLayout? {
-        for (i in 0 until root.childCount) {
-            val child = root.getChildAt(i)
-            if (child is ScrollView && !child.javaClass.name.contains("React", ignoreCase = true)) {
-                val inner = if (child.childCount > 0) child.getChildAt(0) else null
-                if (inner is LinearLayout && inner.orientation == LinearLayout.VERTICAL) {
-                    return inner
+            val entryCard = SettingsUi.buildNativeEntryCard(activity) {
+                openEmbeddedSettings(activity)
+            }.apply {
+                tag = ENTRY_TAG
+            }
+
+            if (contentGroup is LinearLayout &&
+                contentGroup.orientation == LinearLayout.VERTICAL &&
+                !contentGroup.javaClass.name.contains("React", ignoreCase = true)
+            ) {
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    leftMargin = dp(16)
+                    rightMargin = dp(16)
+                    topMargin = dp(12)
+                    bottomMargin = dp(24)
+                }
+                contentGroup.addView(entryCard, lp)
+                return
+            }
+
+            // React Native ReactViewGroup: append at the bottom without triggering Yoga/explicit MeasureSpec assertions
+            contentGroup.clipChildren = false
+            scrollView.clipChildren = false
+            contentGroup.addView(entryCard)
+
+            fun layoutEntryAtBottom() {
+                val width = contentGroup.width
+                if (width <= 0) return
+
+                var contentBottom = 0
+                for (i in 0 until contentGroup.childCount) {
+                    val child = contentGroup.getChildAt(i)
+                    if (child !== entryCard && child.visibility != View.GONE && child.bottom > contentBottom) {
+                        contentBottom = child.bottom
+                    }
+                }
+                if (contentBottom <= 0) return
+
+                val hMargin = dp(16)
+                val topGap = dp(12)
+                val bottomGap = dp(28)
+                val cardWidth = (width - hMargin * 2).coerceAtLeast(1)
+
+                entryCard.measure(
+                    View.MeasureSpec.makeMeasureSpec(cardWidth, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                val cardHeight = entryCard.measuredHeight
+                val cardTop = contentBottom + topGap
+                val cardBottom = cardTop + cardHeight
+                val targetBottom = cardBottom + bottomGap
+
+                if (entryCard.left != hMargin || entryCard.top != cardTop ||
+                    entryCard.right != hMargin + cardWidth || entryCard.bottom != cardBottom
+                ) {
+                    entryCard.layout(hMargin, cardTop, hMargin + cardWidth, cardBottom)
+                }
+                if (contentGroup.bottom != targetBottom) {
+                    contentGroup.bottom = targetBottom
                 }
             }
+
+            contentGroup.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                layoutEntryAtBottom()
+            }
+            contentGroup.post { layoutEntryAtBottom() }
+        }
+
+        decor.post { tryAttach(0) }
+    }
+
+    private fun findFirstScrollView(root: ViewGroup): ScrollView? {
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            if (child is ScrollView) return child
             if (child is ViewGroup) {
-                val found = findNativeScrollContainer(child)
+                val found = findFirstScrollView(child)
                 if (found != null) return found
             }
         }
