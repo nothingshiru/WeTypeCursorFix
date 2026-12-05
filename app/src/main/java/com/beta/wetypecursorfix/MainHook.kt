@@ -100,6 +100,9 @@ class MainHook : XposedModule() {
     private var weTypeVibrateMethod: Method? = null
 
     @Volatile
+    private var weTypeVibrateInstanceField: Field? = null
+
+    @Volatile
     private var weTypeVibrateInstance: Any? = null
 
     private val inMoveMethod = ThreadLocal.withInitial { false }
@@ -357,18 +360,19 @@ class MainHook : XposedModule() {
             val vibrateM = vibrateCls.getDeclaredMethod(targets.vibrateMethod, View::class.java).apply {
                 isAccessible = true
             }
-            val instance = if (Modifier.isStatic(vibrateM.modifiers)) {
+            val instanceField = if (Modifier.isStatic(vibrateM.modifiers)) {
                 null
             } else {
                 vibrateCls.declaredFields
                     .firstOrNull { Modifier.isStatic(it.modifiers) && it.type == vibrateCls }
                     ?.apply { isAccessible = true }
-                    ?.get(null)
             }
             weTypeVibrateMethod = vibrateM
-            weTypeVibrateInstance = instance
+            weTypeVibrateInstanceField = instanceField
+            weTypeVibrateInstance = null
         }.onFailure {
             weTypeVibrateMethod = null
+            weTypeVibrateInstanceField = null
             weTypeVibrateInstance = null
             log(Log.WARN, TAG, "Failed to resolve WeType vibrate method, will use fallback: ${it.message}")
         }
@@ -532,11 +536,22 @@ class MainHook : XposedModule() {
         val vibrateM = weTypeVibrateMethod
         if (view != null && vibrateM != null) {
             val invoked = runCatching {
-                if (!view.isHapticFeedbackEnabled) {
-                    view.isHapticFeedbackEnabled = true
+                val instance = if (Modifier.isStatic(vibrateM.modifiers)) {
+                    null
+                } else {
+                    weTypeVibrateInstance ?: weTypeVibrateInstanceField?.get(null)?.also {
+                        weTypeVibrateInstance = it
+                    }
                 }
-                vibrateM.invoke(weTypeVibrateInstance, view)
-                true
+                if (instance != null || Modifier.isStatic(vibrateM.modifiers)) {
+                    if (!view.isHapticFeedbackEnabled) {
+                        view.isHapticFeedbackEnabled = true
+                    }
+                    vibrateM.invoke(instance, view)
+                    true
+                } else {
+                    false
+                }
             }.onFailure {
                 log(Log.WARN, TAG, "WeType vibrate invoke failed: ${it.message}")
             }.getOrDefault(false)
