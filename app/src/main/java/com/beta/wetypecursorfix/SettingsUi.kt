@@ -20,7 +20,6 @@ import android.os.VibratorManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -43,29 +42,67 @@ object SettingsUi {
         val navBarBg: Int = if (isDark) Color.parseColor("#111111") else Color.parseColor("#F7F7F7")
         val cardBg: Int = if (isDark) Color.parseColor("#1E1E1E") else Color.parseColor("#FFFFFF")
         val cardPressedBg: Int = if (isDark) Color.parseColor("#2A2A2A") else Color.parseColor("#F2F2F2")
+        val cardStroke: Int = if (isDark) Color.parseColor("#28FFFFFF") else Color.parseColor("#10000000")
         val divider: Int = if (isDark) Color.parseColor("#2C2C2C") else Color.parseColor("#EFEFEF")
         val textPrimary: Int = if (isDark) Color.parseColor("#E6E6E6") else Color.parseColor("#191919")
-        val textSecondary: Int = if (isDark) Color.parseColor("#8E8E93") else Color.parseColor("#888888")
+        val textSecondary: Int = if (isDark) Color.parseColor("#8E8E93") else Color.parseColor("#999999")
         val textSection: Int = if (isDark) Color.parseColor("#7E7E84") else Color.parseColor("#888888")
         val accent: Int = Color.parseColor("#23C891")
-        val accentSoftBg: Int = if (isDark) Color.parseColor("#18332A") else Color.parseColor("#EBF9F4")
         val accentText: Int = if (isDark) Color.parseColor("#2ED19A") else Color.parseColor("#19A978")
         val danger: Int = Color.parseColor("#FA5151")
         val trackOff: Int = if (isDark) Color.parseColor("#3A3A3C") else Color.parseColor("#E5E5E5")
         val sliderTrackBg: Int = if (isDark) Color.parseColor("#333336") else Color.parseColor("#EAEAEA")
         val thumbStroke: Int = if (isDark) Color.parseColor("#44FFFFFF") else Color.parseColor("#22000000")
         val dialogBg: Int = if (isDark) Color.parseColor("#232323") else Color.parseColor("#FFFFFF")
-        val bannerText: Int = if (isDark) Color.parseColor("#8EE0C4") else Color.parseColor("#1A9B6E")
     }
 
     private interface DependencyItem {
         fun setItemEnabled(enabled: Boolean)
     }
 
+    fun buildNativeEntryCard(context: Context, onClick: () -> Unit): View {
+        val palette = ThemePalette(context)
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipToOutline = true
+            elevation = dp(context, 3).toFloat()
+            val normal = GradientDrawable().apply {
+                setColor(palette.cardBg)
+                cornerRadius = dp(context, 12).toFloat()
+                setStroke(1, palette.cardStroke)
+            }
+            val pressed = GradientDrawable().apply {
+                setColor(palette.cardPressedBg)
+                cornerRadius = dp(context, 12).toFloat()
+                setStroke(1, palette.cardStroke)
+            }
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), pressed)
+                addState(intArrayOf(), normal)
+            }
+            setPadding(dp(context, 16), dp(context, 15), dp(context, 16), dp(context, 15))
+            setOnClickListener { onClick() }
+        }
+
+        card.addView(TextView(context).apply {
+            text = "光标滑动调节"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        card.addView(TextView(context).apply {
+            text = "›"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextColor(palette.textSecondary)
+        })
+
+        return card
+    }
+
     fun buildSettingsView(
         context: Context,
         prefs: SharedPreferences,
-        subtitle: String,
         onChanged: () -> Unit
     ): View {
         val palette = ThemePalette(context)
@@ -76,40 +113,7 @@ object SettingsUi {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(palette.pageBg)
-            setPadding(dp(context, 16), dp(context, 8), dp(context, 16), dp(context, 28))
-        }
-
-        if (subtitle.isNotBlank()) {
-            val banner = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply {
-                    setColor(palette.accentSoftBg)
-                    cornerRadius = dp(context, 10).toFloat()
-                }
-                setPadding(dp(context, 14), dp(context, 10), dp(context, 14), dp(context, 10))
-            }
-            val dot = View(context).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(palette.accent)
-                }
-            }
-            banner.addView(dot, LinearLayout.LayoutParams(dp(context, 7), dp(context, 7)).apply {
-                rightMargin = dp(context, 9)
-            })
-            banner.addView(TextView(context).apply {
-                text = subtitle
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setTextColor(palette.bannerText)
-                setLineSpacing(dp(context, 2).toFloat(), 1.0f)
-            })
-            root.addView(banner, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(context, 14)
-            })
+            setPadding(dp(context, 16), dp(context, 4), dp(context, 16), dp(context, 28))
         }
 
         // Group 1: Horizontal swipe
@@ -119,8 +123,7 @@ object SettingsUi {
 
         addFloatSliderRow(
             context, horizontalCard, palette, prefs, refreshers, onChanged,
-            title = "首次触发阈值",
-            desc = "手指横向滑动超过该距离后开始移动光标",
+            title = "首次触发距离",
             key = ModuleConfig.KEY_TRIGGER_MM,
             defaultVal = ModuleConfig.DEFAULT_TRIGGER_MM,
             min = 3.0f, max = 20.0f, step = 0.5f, unit = "mm"
@@ -129,8 +132,7 @@ object SettingsUi {
 
         addFloatSliderRow(
             context, horizontalCard, palette, prefs, refreshers, onChanged,
-            title = "慢速基础步长",
-            desc = "慢速精细移动时，每移动 1 个字符的距离",
+            title = "慢速步长",
             key = ModuleConfig.KEY_STEP_SLOW_MM,
             defaultVal = ModuleConfig.DEFAULT_STEP_SLOW_MM,
             min = 1.5f, max = 8.0f, step = 0.1f, unit = "mm"
@@ -144,8 +146,7 @@ object SettingsUi {
                 varSpeedDeps.forEach { it.setItemEnabled(enabled) }
                 onChanged()
             },
-            title = "开启水平变速滑动",
-            desc = "快速滑动时自动减小步长，长文本跳转更顺滑",
+            title = "变速滑动",
             key = ModuleConfig.KEY_VARIABLE_SPEED,
             defaultVal = ModuleConfig.DEFAULT_VARIABLE_SPEED
         )
@@ -153,8 +154,7 @@ object SettingsUi {
 
         varSpeedDeps += addFloatSliderRow(
             context, horizontalCard, palette, prefs, refreshers, onChanged,
-            title = "快速最小步长",
-            desc = "达到上限速度时的最小单字符步长",
+            title = "快速步长",
             key = ModuleConfig.KEY_STEP_FAST_MM,
             defaultVal = ModuleConfig.DEFAULT_STEP_FAST_MM,
             min = 0.4f, max = 5.0f, step = 0.1f, unit = "mm"
@@ -163,8 +163,7 @@ object SettingsUi {
 
         varSpeedDeps += addFloatSliderRow(
             context, horizontalCard, palette, prefs, refreshers, onChanged,
-            title = "变速起始速度",
-            desc = "滑动速度高于此值时开始介入加速",
+            title = "加速起始速度",
             key = ModuleConfig.KEY_VEL_SLOW_MM_S,
             defaultVal = ModuleConfig.DEFAULT_VEL_SLOW_MM_S,
             min = 10.0f, max = 100.0f, step = 5.0f, unit = "mm/s"
@@ -173,22 +172,20 @@ object SettingsUi {
 
         varSpeedDeps += addFloatSliderRow(
             context, horizontalCard, palette, prefs, refreshers, onChanged,
-            title = "变速上限速度",
-            desc = "达到此速度后步长降至最小设定值",
+            title = "加速上限速度",
             key = ModuleConfig.KEY_VEL_FAST_MM_S,
             defaultVal = ModuleConfig.DEFAULT_VEL_FAST_MM_S,
             min = 60.0f, max = 300.0f, step = 10.0f, unit = "mm/s"
         )
 
         // Group 2: Vertical & Edge
-        addSectionTitle(context, root, palette, "垂直与边缘控制")
+        addSectionTitle(context, root, palette, "垂直与边缘")
         val verticalCard = createCardGroup(context, palette)
         root.addView(verticalCard)
 
         addFloatSliderRow(
             context, verticalCard, palette, prefs, refreshers, onChanged,
-            title = "垂直首次触发阈值",
-            desc = "纵向滑动超过该距离后开始切换行",
+            title = "垂直触发距离",
             key = ModuleConfig.KEY_VERT_TRIGGER_MM,
             defaultVal = ModuleConfig.DEFAULT_VERT_TRIGGER_MM,
             min = 3.0f, max = 20.0f, step = 0.5f, unit = "mm"
@@ -197,8 +194,7 @@ object SettingsUi {
 
         addFloatSliderRow(
             context, verticalCard, palette, prefs, refreshers, onChanged,
-            title = "垂直移动步长",
-            desc = "上下滑动时每切换 1 行的距离",
+            title = "垂直步长",
             key = ModuleConfig.KEY_VERT_STEP_MM,
             defaultVal = ModuleConfig.DEFAULT_VERT_STEP_MM,
             min = 2.0f, max = 12.0f, step = 0.5f, unit = "mm"
@@ -207,8 +203,7 @@ object SettingsUi {
 
         addSwitchRow(
             context, verticalCard, palette, prefs, refreshers, onChanged,
-            title = "换向时清零累计余数",
-            desc = "反向滑动立即响应，避免粘滞感",
+            title = "换向清零余数",
             key = ModuleConfig.KEY_CLEAR_REMAINDER,
             defaultVal = ModuleConfig.DEFAULT_CLEAR_REMAINDER
         )
@@ -216,8 +211,7 @@ object SettingsUi {
 
         addFloatSliderRow(
             context, verticalCard, palette, prefs, refreshers, onChanged,
-            title = "键盘边缘连跳宽度",
-            desc = "手指滑入键盘左右边缘区域时持续连续移动",
+            title = "边缘连跳宽度",
             key = ModuleConfig.KEY_EDGE_MARGIN_MM,
             defaultVal = ModuleConfig.DEFAULT_EDGE_MARGIN_MM,
             min = 2.0f, max = 15.0f, step = 0.5f, unit = "mm"
@@ -235,8 +229,7 @@ object SettingsUi {
                 vibrateDeps.forEach { it.setItemEnabled(enabled) }
                 onChanged()
             },
-            title = "移动光标时振动",
-            desc = "光标每移动一格触发一次轻触震动",
+            title = "移动时振动",
             key = ModuleConfig.KEY_VIBRATE_ON_MOVE,
             defaultVal = ModuleConfig.DEFAULT_VIBRATE_ON_MOVE
         )
@@ -245,7 +238,6 @@ object SettingsUi {
         vibrateDeps += addFloatSliderRow(
             context, hapticCard, palette, prefs, refreshers, onChanged,
             title = "振动时长",
-            desc = null,
             key = ModuleConfig.KEY_VIBRATE_MS,
             defaultVal = ModuleConfig.DEFAULT_VIBRATE_MS,
             min = 5.0f, max = 40.0f, step = 1.0f, unit = "ms"
@@ -256,8 +248,8 @@ object SettingsUi {
             context = context,
             parent = hapticCard,
             palette = palette,
-            title = "测试振动效果",
-            valueText = "轻触试振",
+            title = "测试振动",
+            valueText = "试振",
             valueColor = palette.accentText
         ) {
             triggerTestVibration(context, prefs)
@@ -276,15 +268,15 @@ object SettingsUi {
             context = context,
             parent = resetCard,
             palette = palette,
-            title = "恢复默认参数",
+            title = "恢复默认",
             textColor = palette.danger
         ) {
             showWeTypeConfirmDialog(
                 context = context,
                 palette = palette,
-                title = "恢复默认参数",
-                message = "确定将所有光标滑动与触感参数恢复为出厂默认值吗？",
-                confirmText = "恢复默认",
+                title = "恢复默认",
+                message = "确定恢复所有参数为默认值？",
+                confirmText = "恢复",
                 confirmColor = palette.danger
             ) {
                 prefs.edit().clear().apply()
@@ -294,7 +286,7 @@ object SettingsUi {
                 val vibEnabled = prefs.getBoolean(ModuleConfig.KEY_VIBRATE_ON_MOVE, ModuleConfig.DEFAULT_VIBRATE_ON_MOVE)
                 vibrateDeps.forEach { it.setItemEnabled(vibEnabled) }
                 onChanged()
-                Toast.makeText(context, "已恢复默认参数", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "已恢复默认", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -323,7 +315,6 @@ object SettingsUi {
             fitsSystemWindows = true
         }
 
-        // Native WeType-style top navigation bar
         val navBar = FrameLayout(context).apply {
             setBackgroundColor(palette.navBarBg)
             setPadding(dp(context, 8), dp(context, 4), dp(context, 12), dp(context, 4))
@@ -369,7 +360,6 @@ object SettingsUi {
             dp(context, 52)
         ))
 
-        // Subtle nav divider
         container.addView(View(context).apply {
             setBackgroundColor(palette.divider)
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
@@ -377,7 +367,6 @@ object SettingsUi {
         val settingsContent = buildSettingsView(
             context = context,
             prefs = prefs,
-            subtitle = "参数已内置于微信输入法，调整后实时生效",
             onChanged = onChanged
         )
         container.addView(settingsContent, LinearLayout.LayoutParams(
@@ -566,7 +555,6 @@ object SettingsUi {
         refreshers: MutableList<() -> Unit>,
         onChanged: () -> Unit,
         title: String,
-        desc: String?,
         key: String,
         defaultVal: Float,
         min: Float,
@@ -602,15 +590,6 @@ object SettingsUi {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = dp(context, 8) })
         row.addView(topRow)
-
-        if (!desc.isNullOrEmpty()) {
-            row.addView(TextView(context).apply {
-                text = desc
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(palette.textSecondary)
-                setPadding(0, dp(context, 2), 0, 0)
-            })
-        }
 
         val seekBar = SeekBar(context).apply {
             this.max = steps
@@ -672,7 +651,6 @@ object SettingsUi {
         refreshers: MutableList<() -> Unit>,
         onChanged: () -> Unit,
         title: String,
-        desc: String?,
         key: String,
         defaultVal: Boolean
     ) {
@@ -683,23 +661,11 @@ object SettingsUi {
             setPadding(dp(context, 16), dp(context, 13), dp(context, 16), dp(context, 13))
         }
 
-        val textCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        textCol.addView(TextView(context).apply {
+        row.addView(TextView(context).apply {
             text = title
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             setTextColor(palette.textPrimary)
-        })
-        if (!desc.isNullOrEmpty()) {
-            textCol.addView(TextView(context).apply {
-                text = desc
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setTextColor(palette.textSecondary)
-                setPadding(0, dp(context, 2), 0, 0)
-            })
-        }
-        row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             rightMargin = dp(context, 12)
         })
 

@@ -8,7 +8,6 @@ object ModuleConfig {
     const val TARGET_PKG = "com.tencent.wetype"
     const val PREF_FILE = "wetype_cursor_settings"
     const val ACTION_UPDATE_CONFIG = "com.beta.wetypecursorfix.UPDATE_CONFIG"
-    const val ACTION_OPEN_SETTINGS = "com.beta.wetypecursorfix.OPEN_SETTINGS"
 
     const val KEY_TRIGGER_MM = "trigger_mm"
     const val KEY_STEP_SLOW_MM = "step_slow_mm"

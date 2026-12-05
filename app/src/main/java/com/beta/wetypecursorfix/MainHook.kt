@@ -6,9 +6,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.res.Configuration
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -23,12 +20,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.ScrollView
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
-import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import kotlin.math.abs
 import kotlin.math.pow
@@ -80,12 +76,6 @@ class MainHook : XposedModule() {
 
     @Volatile
     private var hookedListenerCls: Class<*>? = null
-
-    @Volatile
-    private var pendingOpenDialog = false
-
-    @Volatile
-    private var currentSettingActivity: WeakReference<Activity>? = null
 
     @Volatile
     private var smoothedVelocityMmS = 0.0f
@@ -153,29 +143,6 @@ class MainHook : XposedModule() {
                 }
                 result
             }
-
-            val onResume = Activity::class.java.getDeclaredMethod("onResume")
-            hook(onResume).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
-                val result = chain.proceed()
-                val activity = chain.thisObject as? Activity
-                if (activity != null && activity.javaClass.name in SETTING_ACTIVITIES) {
-                    currentSettingActivity = WeakReference(activity)
-                    if (pendingOpenDialog) {
-                        pendingOpenDialog = false
-                        activity.window?.decorView?.post { openEmbeddedSettings(activity) }
-                    }
-                }
-                result
-            }
-
-            val onPause = Activity::class.java.getDeclaredMethod("onPause")
-            hook(onPause).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
-                val activity = chain.thisObject as? Activity
-                if (activity != null && currentSettingActivity?.get() === activity) {
-                    currentSettingActivity = null
-                }
-                chain.proceed()
-            }
         }.onFailure {
             log(Log.ERROR, TAG, "hookSettingsActivities failed", it)
         }
@@ -196,52 +163,55 @@ class MainHook : XposedModule() {
 
         val density = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).roundToInt()
-        val isDark = (activity.resources.configuration.uiMode and
-            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-        val bgColor = if (isDark) Color.parseColor("#E6232323") else Color.parseColor("#F2FFFFFF")
-        val strokeColor = if (isDark) Color.parseColor("#33FFFFFF") else Color.parseColor("#18000000")
-        val textColor = if (isDark) Color.parseColor("#E6E6E6") else Color.parseColor("#191919")
-        val accentColor = Color.parseColor("#23C891")
-
-        val entryView = LinearLayout(activity).apply {
+        val entryCard = SettingsUi.buildNativeEntryCard(activity) {
+            openEmbeddedSettings(activity)
+        }.apply {
             tag = ENTRY_TAG
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(14), dp(8))
-            elevation = dp(4).toFloat()
-            background = GradientDrawable().apply {
-                setColor(bgColor)
-                cornerRadius = dp(18).toFloat()
-                setStroke(1, strokeColor)
+        }
+
+        val nativeContainer = findNativeScrollContainer(decor)
+        if (nativeContainer != null) {
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = dp(16)
+                rightMargin = dp(16)
+                topMargin = dp(12)
+                bottomMargin = dp(8)
             }
-            addView(View(activity).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(accentColor)
-                }
-            }, LinearLayout.LayoutParams(dp(7), dp(7)).apply {
-                rightMargin = dp(7)
-            })
-            addView(TextView(activity).apply {
-                text = "光标调节"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setTextColor(textColor)
-            })
-            setOnClickListener {
-                openEmbeddedSettings(activity)
-            }
+            nativeContainer.addView(entryCard, 0, lp)
+            return
         }
 
         val lp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.END
+            Gravity.BOTTOM
         ).apply {
+            leftMargin = dp(16)
             rightMargin = dp(16)
-            bottomMargin = dp(28)
+            bottomMargin = dp(24)
         }
-        decor.addView(entryView, lp)
+        decor.addView(entryCard, lp)
+    }
+
+    private fun findNativeScrollContainer(root: ViewGroup): LinearLayout? {
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            if (child is ScrollView && !child.javaClass.name.contains("React", ignoreCase = true)) {
+                val inner = if (child.childCount > 0) child.getChildAt(0) else null
+                if (inner is LinearLayout && inner.orientation == LinearLayout.VERTICAL) {
+                    return inner
+                }
+            }
+            if (child is ViewGroup) {
+                val found = findNativeScrollContainer(child)
+                if (found != null) return found
+            }
+        }
+        return null
     }
 
     private fun captureAppContext(ctx: Context?) {
@@ -268,26 +238,14 @@ class MainHook : XposedModule() {
                 if (!receiverRegistered) {
                     val receiver = object : BroadcastReceiver() {
                         override fun onReceive(context: Context, intent: Intent) {
-                            when (intent.action) {
-                                ModuleConfig.ACTION_UPDATE_CONFIG -> {
-                                    ModuleConfig.applyIntent(context, intent)
-                                    log(Log.INFO, TAG, "Config updated via broadcast: ${ModuleConfig.current()}")
-                                }
-                                ModuleConfig.ACTION_OPEN_SETTINGS -> {
-                                    val active = currentSettingActivity?.get()
-                                    if (active != null && !active.isFinishing && !active.isDestroyed) {
-                                        pendingOpenDialog = false
-                                        active.window?.decorView?.post { openEmbeddedSettings(active) }
-                                    } else {
-                                        pendingOpenDialog = true
-                                    }
-                                }
+                            if (intent.action == ModuleConfig.ACTION_UPDATE_CONFIG) {
+                                ModuleConfig.applyIntent(context, intent)
+                                log(Log.INFO, TAG, "Config updated via broadcast: ${ModuleConfig.current()}")
                             }
                         }
                     }
                     val filter = IntentFilter().apply {
                         addAction(ModuleConfig.ACTION_UPDATE_CONFIG)
-                        addAction(ModuleConfig.ACTION_OPEN_SETTINGS)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
