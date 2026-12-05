@@ -155,15 +155,21 @@ class MainActivity : Activity() {
         val testVibBtn = Button(this).apply {
             text = "测试振动"
             setOnClickListener {
-                val ms = prefs.getFloat(ModuleConfig.KEY_VIBRATE_MS, ModuleConfig.DEFAULT_VIBRATE_MS).toLong().coerceIn(5L, 50L)
-                val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
-                } else {
-                    @Suppress("DEPRECATION")
-                    getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-                }
-                if (vibrator != null && vibrator.hasVibrator()) {
-                    vibrator.vibrate(android.os.VibrationEffect.createOneShot(ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                runCatching {
+                    val ms = prefs.getFloat(ModuleConfig.KEY_VIBRATE_MS, ModuleConfig.DEFAULT_VIBRATE_MS).toLong().coerceIn(5L, 50L)
+                    val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+                    } else {
+                        @Suppress("DEPRECATION")
+                        getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                    }
+                    if (vibrator != null && vibrator.hasVibrator()) {
+                        vibrator.vibrate(android.os.VibrationEffect.createOneShot(ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                    } else {
+                        android.widget.Toast.makeText(this@MainActivity, "设备无振动器或未授权", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure {
+                    android.widget.Toast.makeText(this@MainActivity, "振动失败: ${it.message}", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
         }

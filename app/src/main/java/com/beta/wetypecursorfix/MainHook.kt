@@ -53,26 +53,35 @@ class MainHook : IXposedHookLoadPackage {
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != TARGET_PKG) return
+        XposedBridge.log("$TAG: handleLoadPackage pkg=${lpparam.packageName} proc=${lpparam.processName}")
 
-        val appClass = XposedHelpers.findClass("android.app.Application", lpparam.classLoader)
-        XposedBridge.hookAllMethods(appClass, "onCreate", object : XC_MethodHook() {
-            private var hooked = false
-            override fun afterHookedMethod(param: MethodHookParam) {
-                if (hooked) return
-                val context = param.thisObject as? Context ?: return
-                if (context.packageName != TARGET_PKG) return
-                hooked = true
-                runCatching {
-                    initHooks(context, lpparam.classLoader, lpparam.appInfo.sourceDir)
-                }.onFailure {
-                    XposedBridge.log("$TAG: initHooks failed: ${it.stackTraceToString()}")
+        val ok = runCatching {
+            initHooks(lpparam.classLoader, lpparam.appInfo.sourceDir)
+            true
+        }.onFailure {
+            XposedBridge.log("$TAG: direct initHooks failed (${it.javaClass.simpleName}: ${it.message}), will retry on Instrumentation")
+        }.getOrDefault(false)
+
+        if (!ok) {
+            val instCls = XposedHelpers.findClass("android.app.Instrumentation", lpparam.classLoader)
+            XposedBridge.hookAllMethods(instCls, "callApplicationOnCreate", object : XC_MethodHook() {
+                private var retried = false
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (retried) return
+                    retried = true
+                    val app = param.args.firstOrNull() as? Context ?: return
+                    runCatching {
+                        initHooks(app.classLoader, lpparam.appInfo.sourceDir)
+                    }.onFailure {
+                        XposedBridge.log("$TAG: retry initHooks failed: ${it.stackTraceToString()}")
+                    }
                 }
-            }
-        })
+            })
+        }
     }
 
-    private fun initHooks(context: Context, classLoader: ClassLoader, apkPath: String) {
-        val targets = resolveTargetsWithFallback(context, apkPath)
+    private fun initHooks(classLoader: ClassLoader, apkPath: String) {
+        val targets = resolveTargetsWithFallback(apkPath)
         XposedBridge.log("$TAG: using targets: $targets")
 
         val utilsCls = XposedHelpers.findClass(targets.utilsClass, classLoader)
@@ -85,7 +94,7 @@ class MainHook : IXposedHookLoadPackage {
         // 1. Hook trigger threshold Y0() -> configurable physical mm
         XposedHelpers.findAndHookMethod(utilsCls, targets.triggerMethod, object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
-                val ctx = AndroidAppHelper.currentApplication() ?: context
+                val ctx = AndroidAppHelper.currentApplication() ?: return
                 val cfg = ModuleConfig.getSnapshot()
                 param.result = mmToPx(ctx, cfg.triggerMm).toInt().coerceAtLeast(1)
             }
@@ -94,7 +103,7 @@ class MainHook : IXposedHookLoadPackage {
         // 2. Hook horizontal step Z0() -> configurable slow/fast physical mm/char
         XposedHelpers.findAndHookMethod(utilsCls, targets.stepMethod, object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
-                val ctx = AndroidAppHelper.currentApplication() ?: context
+                val ctx = AndroidAppHelper.currentApplication() ?: return
                 val cfg = ModuleConfig.getSnapshot()
                 val stepMm = computeDynamicStepMm(smoothedVelocityMmS, cfg)
                 param.result = mmToPx(ctx, stepMm).toInt().coerceAtLeast(1)
@@ -126,14 +135,15 @@ class MainHook : IXposedHookLoadPackage {
                         windowAccumDx += abs(dx)
                         val windowDt = now - windowStartTimeMs
                         if (windowDt >= 8L) {
-                            val ctx = AndroidAppHelper.currentApplication() ?: context
-                            val pxPerMm = mmToPx(ctx, 1.0f).coerceAtLeast(1.0f)
-                            val instantMmS = (windowAccumDx / pxPerMm) / (windowDt / 1000.0f)
-                            // Fast attack when accelerating, smooth decay when slowing down
-                            smoothedVelocityMmS = if (instantMmS >= smoothedVelocityMmS) {
-                                smoothedVelocityMmS * 0.2f + instantMmS * 0.8f
-                            } else {
-                                smoothedVelocityMmS * 0.7f + instantMmS * 0.3f
+                            val ctx = AndroidAppHelper.currentApplication()
+                            if (ctx != null) {
+                                val pxPerMm = mmToPx(ctx, 1.0f).coerceAtLeast(1.0f)
+                                val instantMmS = (windowAccumDx / pxPerMm) / (windowDt / 1000.0f)
+                                smoothedVelocityMmS = if (instantMmS >= smoothedVelocityMmS) {
+                                    smoothedVelocityMmS * 0.2f + instantMmS * 0.8f
+                                } else {
+                                    smoothedVelocityMmS * 0.7f + instantMmS * 0.3f
+                                }
                             }
                             windowStartTimeMs = now
                             windowAccumDx = 0
@@ -157,11 +167,12 @@ class MainHook : IXposedHookLoadPackage {
                     val preTotalDx = param.getObjectExtra("preTotalDx") as? Int ?: return
                     val postRemX = remXField.getInt(null)
                     val postLastX = lastXField.getInt(null)
-                    // Moved >=1 char if remainder changed, or if this was the initial trigger move (preLastX != postLastX && remX untouched while firstMove flipped)
                     if (preTotalDx != postRemX || (rawX != preLastX && postLastX == rawX && postRemX == 0 && preTotalDx == rawX - preLastX)) {
                         val anchorView = anchorField.get(null) as? View
-                        val ctx = anchorView?.context ?: AndroidAppHelper.currentApplication() ?: context
-                        triggerVibrate(ctx, anchorView, cfg.vibrateMs)
+                        val ctx = anchorView?.context ?: AndroidAppHelper.currentApplication()
+                        if (ctx != null) {
+                            triggerVibrate(ctx, anchorView, cfg.vibrateMs)
+                        }
                     }
                 }
             }
@@ -184,7 +195,7 @@ class MainHook : IXposedHookLoadPackage {
                     val left = loc[0]
                     val right = left + width
 
-                    val ctx = anchorView.context ?: context
+                    val ctx = anchorView.context ?: AndroidAppHelper.currentApplication() ?: return
                     val cfg = ModuleConfig.getSnapshot()
                     val screenWidth = ctx.resources.displayMetrics.widthPixels
                     val edgeMargin = minOf(mmToPx(ctx, cfg.edgeMarginMm), width * 0.15f)
@@ -197,6 +208,7 @@ class MainHook : IXposedHookLoadPackage {
                 }
             }
         )
+        XposedBridge.log("$TAG: all 4 hooks installed successfully")
     }
 
     private fun computeDynamicStepMm(velocityMmS: Float, cfg: ModuleConfig.Snapshot): Float {
@@ -237,7 +249,7 @@ class MainHook : IXposedHookLoadPackage {
         }
     }
 
-    private fun resolveTargetsWithFallback(context: Context, apkPath: String): ResolvedTargets {
+    private fun resolveTargetsWithFallback(apkPath: String): ResolvedTargets {
         val fallback402 = ResolvedTargets(
             utilsClass = "com.tencent.wetype.plugin.hld.utils.l1",
             triggerMethod = "Y0",
@@ -250,20 +262,23 @@ class MainHook : IXposedHookLoadPackage {
             anchorViewField = "d"
         )
         return runCatching {
-            resolveTargets(context, apkPath) ?: fallback402
+            resolveTargets(apkPath) ?: fallback402
         }.onFailure {
             XposedBridge.log("$TAG: DexKit resolve failed, using 4.0.2 fallback: ${it.message}")
         }.getOrDefault(fallback402)
     }
 
-    private fun resolveTargets(context: Context, apkPath: String): ResolvedTargets? {
-        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    private fun resolveTargets(apkPath: String): ResolvedTargets? {
+        val ctx = AndroidAppHelper.currentApplication()
+        val prefs = ctx?.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         @Suppress("DEPRECATION")
-        val verCode = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
-        }.getOrDefault(-1L)
+        val verCode = if (ctx != null) {
+            runCatching {
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode
+            }.getOrDefault(-1L)
+        } else -1L
 
-        if (verCode != -1L && prefs.getLong("ver", -2L) == verCode) {
+        if (prefs != null && verCode != -1L && prefs.getLong("ver", -2L) == verCode) {
             val u = prefs.getString("utilsClass", null)
             val t = prefs.getString("triggerMethod", null)
             val s = prefs.getString("stepMethod", null)
@@ -338,18 +353,18 @@ class MainHook : IXposedHookLoadPackage {
                 anchorViewField = anchorField.name
             )
 
-            prefs.edit()
-                .putLong("ver", verCode)
-                .putString("utilsClass", resolved.utilsClass)
-                .putString("triggerMethod", resolved.triggerMethod)
-                .putString("stepMethod", resolved.stepMethod)
-                .putString("listenerClass", resolved.listenerClass)
-                .putString("moveMethod", resolved.moveMethod)
-                .putString("edgeMethod", resolved.edgeMethod)
-                .putString("lastXField", resolved.lastXField)
-                .putString("remainderXField", resolved.remainderXField)
-                .putString("anchorViewField", resolved.anchorViewField)
-                .apply()
+            prefs?.edit()
+                ?.putLong("ver", verCode)
+                ?.putString("utilsClass", resolved.utilsClass)
+                ?.putString("triggerMethod", resolved.triggerMethod)
+                ?.putString("stepMethod", resolved.stepMethod)
+                ?.putString("listenerClass", resolved.listenerClass)
+                ?.putString("moveMethod", resolved.moveMethod)
+                ?.putString("edgeMethod", resolved.edgeMethod)
+                ?.putString("lastXField", resolved.lastXField)
+                ?.putString("remainderXField", resolved.remainderXField)
+                ?.putString("anchorViewField", resolved.anchorViewField)
+                ?.apply()
 
             return resolved
         }
