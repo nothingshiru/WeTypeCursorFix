@@ -29,7 +29,7 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import kotlin.math.abs
-import kotlin.math.pow
+import kotlin.math.ln
 import kotlin.math.roundToInt
 
 class MainHook : XposedModule() {
@@ -37,7 +37,7 @@ class MainHook : XposedModule() {
     companion object {
         private const val TARGET_PKG = ModuleConfig.TARGET_PKG
         private const val TAG = "WeTypeCursorFix"
-        private const val DEX_CACHE_PREF = "wetype_cursor_fix_dex_cache_v3"
+        private const val DEX_CACHE_PREF = "wetype_cursor_fix_dex_cache_v4"
         private const val ENTRY_TAG = "wetype_cursor_fix_entry"
 
         private val SETTING_ACTIVITIES = setOf(
@@ -63,7 +63,10 @@ class MainHook : XposedModule() {
         val vertTimeField: String,
         val anchorViewField: String,
         val vibrateClass: String,
-        val vibrateMethod: String
+        val vibrateMethod: String,
+        val imeServiceClass: String,
+        val moveCursorMethod: String,
+        val moveLineMethod: String
     )
 
     @Volatile
@@ -336,6 +339,12 @@ class MainHook : XposedModule() {
         val vertTriggerM = utilsCls.getDeclaredMethod(targets.vertTriggerMethod).apply { isAccessible = true }
         val dpConvertM = dpConvertCls.getDeclaredMethod(targets.dpConvertMethod, Int::class.javaPrimitiveType)
             .apply { isAccessible = true }
+        val moveCursorM = classLoader.loadClass(targets.imeServiceClass)
+            .getDeclaredMethod(targets.moveCursorMethod, Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        val moveLineM = classLoader.loadClass(targets.imeServiceClass)
+            .getDeclaredMethod(targets.moveLineMethod, Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }
         val moveM = listenerCls.getDeclaredMethod(
             targets.moveMethod,
             Int::class.javaPrimitiveType,
@@ -450,42 +459,22 @@ class MainHook : XposedModule() {
             lastMoveTimeMs = now
 
             val cfg = ModuleConfig.current()
-            if (cfg.clearRemainder) {
-                if ((dx > 0 && remX < 0) || (dx < 0 && remX > 0)) {
-                    remXField.setInt(null, 0)
-                }
-                if ((dy > 0 && remY < 0) || (dy < 0 && remY > 0)) {
-                    remYField.setInt(null, 0)
-                }
+            if ((dx > 0 && remX < 0) || (dx < 0 && remX > 0)) {
+                remXField.setInt(null, 0)
+            }
+            if ((dy > 0 && remY < 0) || (dy < 0 && remY > 0)) {
+                remYField.setInt(null, 0)
             }
 
             // Remove 100ms vertical cooldown by clearing lastVertMoveTime (e.i) before e.h()
             vertTimeField.setLong(null, 0L)
 
-            val preTotalDx = dx + remXField.getInt(null)
-
             inMoveMethod.set(true)
-            val result = try {
+            try {
                 chain.proceed()
             } finally {
                 inMoveMethod.set(false)
             }
-
-            if (cfg.vibrateOnMove) {
-                val postRemX = remXField.getInt(null)
-                val postLastX = lastXField.getInt(null)
-                val movedHoriz = preTotalDx != postRemX ||
-                    (rawX != lastX && postLastX == rawX && postRemX == 0 && preTotalDx == rawX - lastX)
-                val movedVert = vertTimeField.getLong(null) != 0L
-                if (movedHoriz || movedVert) {
-                    val anchorView = anchorField.get(null) as? View
-                    val ctx = anchorView?.context ?: appContext
-                    if (ctx != null) {
-                        triggerVibrate(ctx, anchorView)
-                    }
-                }
-            }
-            result
         }
 
         // 6. Edge auto-repeat e.q(rawX)
@@ -513,24 +502,65 @@ class MainHook : XposedModule() {
             chain.proceed(arrayOf(mappedX))
         }
 
+        // 7. Actual horizontal cursor movement WxHldService.b0(offset) (covers swipe & edge auto-repeat)
+        hook(moveCursorM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+            val offset = chain.getArg(0) as Int
+            val result = chain.proceed()
+            if (offset != 0) {
+                val anchorView = anchorField.get(null) as? View
+                if (anchorView != null) {
+                    val ctx = anchorView.context ?: appContext
+                    if (ctx != null) {
+                        triggerVibrate(ctx, anchorView)
+                    }
+                }
+            }
+            result
+        }
+
+        // 8. Actual vertical cursor movement WxHldService.j0(lineNum)
+        hook(moveLineM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+            val lineNum = chain.getArg(0) as Int
+            val result = chain.proceed()
+            if (lineNum != 0) {
+                val anchorView = anchorField.get(null) as? View
+                if (anchorView != null) {
+                    val ctx = anchorView.context ?: appContext
+                    if (ctx != null) {
+                        triggerVibrate(ctx, anchorView)
+                    }
+                }
+            }
+            result
+        }
+
         hookedListenerCls = listenerCls
         hooksInstalled = true
-        log(Log.INFO, TAG, "All 6 hooks installed successfully on $classLoader")
+        log(Log.INFO, TAG, "All 8 hooks installed successfully on $classLoader")
     }
 
+    /**
+     * Maps finger velocity to physical step size using a logarithmic speed ratio
+     * and quintic smoothstep in sensitivity (chars/mm) space for C1-continuous gain.
+     */
     private fun computeDynamicStepMm(velocityMmS: Float, cfg: ModuleConfig.Snapshot): Float {
         if (!cfg.variableSpeed) return cfg.stepSlowMm
         if (velocityMmS <= cfg.velSlowMmS) return cfg.stepSlowMm
         if (velocityMmS >= cfg.velFastMmS) return cfg.stepFastMm
-        val t = ((velocityMmS - cfg.velSlowMmS) / (cfg.velFastMmS - cfg.velSlowMmS)).toDouble()
-        val curved = t.pow(1.5).toFloat()
-        return cfg.stepSlowMm + (cfg.stepFastMm - cfg.stepSlowMm) * curved
+        val logRatio = (ln((velocityMmS / cfg.velSlowMmS).toDouble()) /
+            ln((cfg.velFastMmS / cfg.velSlowMmS).toDouble())).coerceIn(0.0, 1.0)
+        // Quintic smoothstep: zero slope at both ends avoids sudden take-off or hard-wall cap
+        val weight = logRatio * logRatio * logRatio * (10.0 + logRatio * (-15.0 + 6.0 * logRatio))
+        val sensSlow = 1.0 / cfg.stepSlowMm
+        val sensFast = 1.0 / cfg.stepFastMm
+        val sens = sensSlow + (sensFast - sensSlow) * weight
+        return (1.0 / sens).toFloat().coerceIn(cfg.stepFastMm, cfg.stepSlowMm)
     }
 
     @Suppress("DEPRECATION")
     private fun triggerVibrate(context: Context, view: View?) {
         val now = SystemClock.uptimeMillis()
-        if (now - lastVibrateTimeMs < 18L) return
+        if (now - lastVibrateTimeMs < 6L) return
         lastVibrateTimeMs = now
 
         val vibrateM = weTypeVibrateMethod
@@ -602,7 +632,10 @@ class MainHook : XposedModule() {
             vertTimeField = "i",
             anchorViewField = "d",
             vibrateClass = "com.tencent.wetype.plugin.hld.utils.h1",
-            vibrateMethod = "n3"
+            vibrateMethod = "n3",
+            imeServiceClass = "com.tencent.wetype.plugin.hld.WxHldService",
+            moveCursorMethod = "b0",
+            moveLineMethod = "j0"
         )
         return runCatching {
             resolveTargets(apkPath) ?: fallback402
@@ -638,11 +671,14 @@ class MainHook : XposedModule() {
             val av = prefs.getString("anchorViewField", null)
             val vc = prefs.getString("vibrateClass", null)
             val vm = prefs.getString("vibrateMethod", null)
+            val isc = prefs.getString("imeServiceClass", null)
+            val mcm = prefs.getString("moveCursorMethod", null)
+            val mlm = prefs.getString("moveLineMethod", null)
             if (u != null && t != null && s != null && vt != null && dc != null && dm != null &&
                 l != null && m != null && e != null && lx != null && rx != null && ly != null && ry != null &&
-                vtf != null && av != null && vc != null && vm != null
+                vtf != null && av != null && vc != null && vm != null && isc != null && mcm != null && mlm != null
             ) {
-                return ResolvedTargets(u, t, s, vt, dc, dm, l, m, e, lx, rx, ly, ry, vtf, av, vc, vm)
+                return ResolvedTargets(u, t, s, vt, dc, dm, l, m, e, lx, rx, ly, ry, vtf, av, vc, vm, isc, mcm, mlm)
             }
         }
 
@@ -715,6 +751,22 @@ class MainHook : XposedModule() {
                 }
             }.singleOrNull() ?: return null
 
+            val moveCursorM = bridge.findMethod {
+                matcher {
+                    usingStrings("moveCursor cursorIndex=")
+                    paramTypes("int")
+                    returnType("void")
+                }
+            }.singleOrNull() ?: return null
+
+            val moveLineM = bridge.findMethod {
+                matcher {
+                    usingStrings("moveLine lineNum=")
+                    paramTypes("int")
+                    returnType("void")
+                }
+            }.singleOrNull() ?: return null
+
             val resolved = ResolvedTargets(
                 utilsClass = triggerM.declaredClassName,
                 triggerMethod = triggerM.name,
@@ -732,7 +784,10 @@ class MainHook : XposedModule() {
                 vertTimeField = vertTimeF.name,
                 anchorViewField = anchorField.name,
                 vibrateClass = vibrateM.declaredClassName,
-                vibrateMethod = vibrateM.name
+                vibrateMethod = vibrateM.name,
+                imeServiceClass = moveCursorM.declaredClassName,
+                moveCursorMethod = moveCursorM.name,
+                moveLineMethod = moveLineM.name
             )
 
             prefs?.edit()
@@ -754,6 +809,9 @@ class MainHook : XposedModule() {
                 ?.putString("anchorViewField", resolved.anchorViewField)
                 ?.putString("vibrateClass", resolved.vibrateClass)
                 ?.putString("vibrateMethod", resolved.vibrateMethod)
+                ?.putString("imeServiceClass", resolved.imeServiceClass)
+                ?.putString("moveCursorMethod", resolved.moveCursorMethod)
+                ?.putString("moveLineMethod", resolved.moveLineMethod)
                 ?.apply()
 
             return resolved

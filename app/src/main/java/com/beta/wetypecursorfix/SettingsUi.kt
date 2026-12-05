@@ -197,14 +197,6 @@ object SettingsUi {
         )
         addDivider(context, verticalCard, palette)
 
-        addSwitchRow(
-            context, verticalCard, palette, prefs, refreshers, onChanged,
-            title = "换向清零余数",
-            key = ModuleConfig.KEY_CLEAR_REMAINDER,
-            defaultVal = ModuleConfig.DEFAULT_CLEAR_REMAINDER
-        )
-        addDivider(context, verticalCard, palette)
-
         addFloatSliderRow(
             context, verticalCard, palette, prefs, refreshers, onChanged,
             title = "边缘连跳宽度",
@@ -213,19 +205,7 @@ object SettingsUi {
             min = 2.0f, max = 15.0f, step = 0.5f, unit = "mm"
         )
 
-        // Group 3: Haptic feedback
-        addSectionTitle(context, root, palette, "触感反馈")
-        val hapticCard = createCardGroup(context, palette)
-        root.addView(hapticCard)
-
-        addSwitchRow(
-            context, hapticCard, palette, prefs, refreshers, onChanged,
-            title = "移动时振动（跟随输入法触感强度）",
-            key = ModuleConfig.KEY_VIBRATE_ON_MOVE,
-            defaultVal = ModuleConfig.DEFAULT_VIBRATE_ON_MOVE
-        )
-
-        // Group 4: Reset
+        // Group 3: Reset
         val resetCard = createCardGroup(context, palette)
         root.addView(resetCard, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
