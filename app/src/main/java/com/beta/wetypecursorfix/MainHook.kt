@@ -51,6 +51,18 @@ class MainHook : XposedModule() {
     private var hooksInstalled = false
 
     @Volatile
+    private var hookedClassLoader: ClassLoader? = null
+
+    @Volatile
+    private var hookedApkPath: String = ""
+
+    @Volatile
+    private var hookedListenerCls: Class<*>? = null
+
+    @Volatile
+    private var lastLogTimeMs = 0L
+
+    @Volatile
     private var smoothedVelocityMmS = 0.0f
 
     @Volatile
@@ -72,8 +84,9 @@ class MainHook : XposedModule() {
 
         hookApplicationLifecycle()
 
+        hookedApkPath = param.applicationInfo.sourceDir
         runCatching {
-            installTargetHooks(param.classLoader, param.applicationInfo.sourceDir)
+            installTargetHooks(param.classLoader, hookedApkPath)
         }.onFailure {
             log(Log.ERROR, TAG, "installTargetHooks in onPackageReady failed", it)
         }
@@ -103,6 +116,19 @@ class MainHook : XposedModule() {
         val app = ctx.applicationContext ?: ctx
         appContext = app
         ModuleConfig.loadFromPrefs(app.getSharedPreferences(ModuleConfig.PREF_FILE, Context.MODE_PRIVATE))
+        // Check if Tinker replaced or prepended classes in app.classLoader after onPackageReady
+        val curCl = app.classLoader
+        if (curCl != null && hookedApkPath.isNotEmpty()) {
+            runCatching {
+                val targets = resolveTargetsWithFallback(hookedApkPath)
+                val currentListenerCls = curCl.loadClass(targets.listenerClass)
+                if (!hooksInstalled || currentListenerCls !== hookedListenerCls) {
+                    log(Log.INFO, TAG, "Re-installing hooks on post-attach ClassLoader (Tinker/updated): $curCl")
+                    hooksInstalled = false
+                    installTargetHooks(curCl, hookedApkPath)
+                }
+            }
+        }
         if (!receiverRegistered) {
             synchronized(this) {
                 if (!receiverRegistered) {
@@ -158,7 +184,9 @@ class MainHook : XposedModule() {
         hook(triggerM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
             val ctx = appContext ?: return@intercept chain.proceed()
             val cfg = ModuleConfig.current()
-            mmToPx(ctx, cfg.triggerMm).toInt().coerceAtLeast(1)
+            val px = mmToPx(ctx, cfg.triggerMm).toInt().coerceAtLeast(1)
+            logThrottled("Y0() -> $px px (${cfg.triggerMm} mm)")
+            px
         }
 
         // 2. Step size Z0()
@@ -166,7 +194,9 @@ class MainHook : XposedModule() {
             val ctx = appContext ?: return@intercept chain.proceed()
             val cfg = ModuleConfig.current()
             val stepMm = computeDynamicStepMm(smoothedVelocityMmS, cfg)
-            mmToPx(ctx, stepMm).toInt().coerceAtLeast(1)
+            val px = mmToPx(ctx, stepMm).toInt().coerceAtLeast(1)
+            logThrottled("Z0() -> $px px (${String.format("%.2f", stepMm)} mm, vx=${String.format("%.1f", smoothedVelocityMmS)} mm/s)")
+            px
         }
 
         // 3. Move handler e.h(rawX, ..., rawY, ...)
@@ -249,8 +279,18 @@ class MainHook : XposedModule() {
             chain.proceed(arrayOf(mappedX))
         }
 
+        hookedClassLoader = classLoader
+        hookedListenerCls = listenerCls
         hooksInstalled = true
-        log(Log.INFO, TAG, "All 4 hooks installed successfully")
+        log(Log.INFO, TAG, "All 4 hooks installed successfully on $classLoader")
+    }
+
+    private fun logThrottled(msg: String) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastLogTimeMs >= 300L) {
+            lastLogTimeMs = now
+            log(Log.INFO, TAG, msg)
+        }
     }
 
     private fun computeDynamicStepMm(velocityMmS: Float, cfg: ModuleConfig.Snapshot): Float {
