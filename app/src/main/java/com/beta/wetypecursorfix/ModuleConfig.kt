@@ -20,16 +20,16 @@ object ModuleConfig {
     const val KEY_VIBRATE_ON_MOVE = "vibrate_on_move"
     const val KEY_VIBRATE_MS = "vibrate_ms"
 
-    const val DEFAULT_TRIGGER_MM = 11.0f
+    const val DEFAULT_TRIGGER_MM = 9.0f
     const val DEFAULT_STEP_SLOW_MM = 3.5f
     const val DEFAULT_STEP_FAST_MM = 0.8f
-    const val DEFAULT_VEL_SLOW_MM_S = 35.0f
+    const val DEFAULT_VEL_SLOW_MM_S = 30.0f
     const val DEFAULT_VEL_FAST_MM_S = 140.0f
     const val DEFAULT_EDGE_MARGIN_MM = 7.0f
     const val DEFAULT_VARIABLE_SPEED = true
     const val DEFAULT_CLEAR_REMAINDER = true
     const val DEFAULT_VIBRATE_ON_MOVE = true
-    const val DEFAULT_VIBRATE_MS = 12.0f
+    const val DEFAULT_VIBRATE_MS = 10.0f
 
     data class Snapshot(
         val triggerMm: Float = DEFAULT_TRIGGER_MM,

@@ -20,6 +20,7 @@ import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
 import kotlin.math.abs
+import kotlin.math.pow
 
 class MainHook : XposedModule() {
 
@@ -60,7 +61,7 @@ class MainHook : XposedModule() {
     private var hookedListenerCls: Class<*>? = null
 
     @Volatile
-    private var lastLogTimeMs = 0L
+    private var lastVibrateTimeMs = 0L
 
     @Volatile
     private var smoothedVelocityMmS = 0.0f
@@ -184,9 +185,7 @@ class MainHook : XposedModule() {
         hook(triggerM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
             val ctx = appContext ?: return@intercept chain.proceed()
             val cfg = ModuleConfig.current()
-            val px = mmToPx(ctx, cfg.triggerMm).toInt().coerceAtLeast(1)
-            logThrottled("Y0() -> $px px (${cfg.triggerMm} mm)")
-            px
+            mmToPx(ctx, cfg.triggerMm).toInt().coerceAtLeast(1)
         }
 
         // 2. Step size Z0()
@@ -194,9 +193,7 @@ class MainHook : XposedModule() {
             val ctx = appContext ?: return@intercept chain.proceed()
             val cfg = ModuleConfig.current()
             val stepMm = computeDynamicStepMm(smoothedVelocityMmS, cfg)
-            val px = mmToPx(ctx, stepMm).toInt().coerceAtLeast(1)
-            logThrottled("Z0() -> $px px (${String.format("%.2f", stepMm)} mm, vx=${String.format("%.1f", smoothedVelocityMmS)} mm/s)")
-            px
+            mmToPx(ctx, stepMm).toInt().coerceAtLeast(1)
         }
 
         // 3. Move handler e.h(rawX, ..., rawY, ...)
@@ -285,25 +282,21 @@ class MainHook : XposedModule() {
         log(Log.INFO, TAG, "All 4 hooks installed successfully on $classLoader")
     }
 
-    private fun logThrottled(msg: String) {
-        val now = SystemClock.uptimeMillis()
-        if (now - lastLogTimeMs >= 300L) {
-            lastLogTimeMs = now
-            log(Log.INFO, TAG, msg)
-        }
-    }
-
     private fun computeDynamicStepMm(velocityMmS: Float, cfg: ModuleConfig.Snapshot): Float {
         if (!cfg.variableSpeed) return cfg.stepSlowMm
         if (velocityMmS <= cfg.velSlowMmS) return cfg.stepSlowMm
         if (velocityMmS >= cfg.velFastMmS) return cfg.stepFastMm
-        val t = (velocityMmS - cfg.velSlowMmS) / (cfg.velFastMmS - cfg.velSlowMmS)
-        val curved = t * t
+        val t = ((velocityMmS - cfg.velSlowMmS) / (cfg.velFastMmS - cfg.velSlowMmS)).toDouble()
+        val curved = t.pow(1.5).toFloat()
         return cfg.stepSlowMm + (cfg.stepFastMm - cfg.stepSlowMm) * curved
     }
 
     @Suppress("DEPRECATION")
     private fun triggerVibrate(context: Context, view: View?, durationMs: Long) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastVibrateTimeMs < 18L) return
+        lastVibrateTimeMs = now
+
         runCatching {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 context.getSystemService(VibratorManager::class.java)?.defaultVibrator
