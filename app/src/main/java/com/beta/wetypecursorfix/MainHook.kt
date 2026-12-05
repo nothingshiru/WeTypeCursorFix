@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -21,6 +22,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -194,18 +196,38 @@ class MainHook : XposedModule() {
 
         val density = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).roundToInt()
+        val isDark = (activity.resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-        val entryView = TextView(activity).apply {
+        val bgColor = if (isDark) Color.parseColor("#E6232323") else Color.parseColor("#F2FFFFFF")
+        val strokeColor = if (isDark) Color.parseColor("#33FFFFFF") else Color.parseColor("#18000000")
+        val textColor = if (isDark) Color.parseColor("#E6E6E6") else Color.parseColor("#191919")
+        val accentColor = Color.parseColor("#23C891")
+
+        val entryView = LinearLayout(activity).apply {
             tag = ENTRY_TAG
-            text = "光标调节"
-            textSize = 12f
-            setTextColor(Color.parseColor("#88666666"))
-            setPadding(dp(10), dp(5), dp(10), dp(5))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(14), dp(8))
+            elevation = dp(4).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#14000000"))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#22000000"))
+                setColor(bgColor)
+                cornerRadius = dp(18).toFloat()
+                setStroke(1, strokeColor)
             }
+            addView(View(activity).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(accentColor)
+                }
+            }, LinearLayout.LayoutParams(dp(7), dp(7)).apply {
+                rightMargin = dp(7)
+            })
+            addView(TextView(activity).apply {
+                text = "光标调节"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(textColor)
+            })
             setOnClickListener {
                 openEmbeddedSettings(activity)
             }
@@ -217,7 +239,7 @@ class MainHook : XposedModule() {
             Gravity.BOTTOM or Gravity.END
         ).apply {
             rightMargin = dp(16)
-            bottomMargin = dp(24)
+            bottomMargin = dp(28)
         }
         decor.addView(entryView, lp)
     }
