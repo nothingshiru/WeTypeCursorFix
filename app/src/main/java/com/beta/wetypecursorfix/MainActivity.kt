@@ -1,24 +1,40 @@
 package com.beta.wetypecursorfix
 
 import android.app.Activity
-import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 
+/**
+ * Invisible bridge activity launched from LSPosed Manager's module settings icon.
+ * Sends an open-settings signal to WeType and brings WeType's settings UI to front.
+ */
 class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "WeType Cursor Fix"
 
-        val prefs = getSharedPreferences(ModuleConfig.PREF_FILE, Context.MODE_PRIVATE)
-        ModuleConfig.broadcastToTarget(this, prefs)
+        sendBroadcast(Intent(ModuleConfig.ACTION_OPEN_SETTINGS).setPackage(ModuleConfig.TARGET_PKG))
 
-        val view = SettingsUi.buildSettingsView(
-            context = this,
-            prefs = prefs,
-            subtitle = "调整滑块后会立即同步到微信输入法（也可在微信输入法设置页右下角入口直接打开）。",
-            onChanged = { ModuleConfig.broadcastToTarget(this, prefs) }
-        )
-        setContentView(view)
+        val launchIntent = packageManager.getLaunchIntentForPackage(ModuleConfig.TARGET_PKG)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        if (launchIntent != null) {
+            runCatching { startActivity(launchIntent) }
+                .onFailure { showFallbackToast() }
+        } else {
+            showFallbackToast()
+        }
+
+        finish()
+        overridePendingTransition(0, 0)
+    }
+
+    private fun showFallbackToast() {
+        Toast.makeText(
+            this,
+            "请打开微信输入法设置页，点击右下角“光标调节”",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 }

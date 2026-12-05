@@ -26,6 +26,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
+import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import kotlin.math.abs
 import kotlin.math.pow
@@ -77,6 +78,12 @@ class MainHook : XposedModule() {
 
     @Volatile
     private var hookedListenerCls: Class<*>? = null
+
+    @Volatile
+    private var pendingOpenDialog = false
+
+    @Volatile
+    private var currentSettingActivity: WeakReference<Activity>? = null
 
     @Volatile
     private var smoothedVelocityMmS = 0.0f
@@ -144,8 +151,40 @@ class MainHook : XposedModule() {
                 }
                 result
             }
+
+            val onResume = Activity::class.java.getDeclaredMethod("onResume")
+            hook(onResume).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                val result = chain.proceed()
+                val activity = chain.thisObject as? Activity
+                if (activity != null && activity.javaClass.name in SETTING_ACTIVITIES) {
+                    currentSettingActivity = WeakReference(activity)
+                    if (pendingOpenDialog) {
+                        pendingOpenDialog = false
+                        activity.window?.decorView?.post { openEmbeddedSettings(activity) }
+                    }
+                }
+                result
+            }
+
+            val onPause = Activity::class.java.getDeclaredMethod("onPause")
+            hook(onPause).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                val activity = chain.thisObject as? Activity
+                if (activity != null && currentSettingActivity?.get() === activity) {
+                    currentSettingActivity = null
+                }
+                chain.proceed()
+            }
         }.onFailure {
             log(Log.ERROR, TAG, "hookSettingsActivities failed", it)
+        }
+    }
+
+    private fun openEmbeddedSettings(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val ctx = appContext ?: activity.applicationContext ?: activity
+        val prefs = ctx.getSharedPreferences(ModuleConfig.PREF_FILE, Context.MODE_PRIVATE)
+        SettingsUi.showEmbeddedDialog(activity, prefs) {
+            ModuleConfig.loadFromPrefs(prefs)
         }
     }
 
@@ -168,11 +207,7 @@ class MainHook : XposedModule() {
                 setStroke(dp(1), Color.parseColor("#22000000"))
             }
             setOnClickListener {
-                val ctx = appContext ?: activity.applicationContext ?: activity
-                val prefs = ctx.getSharedPreferences(ModuleConfig.PREF_FILE, Context.MODE_PRIVATE)
-                SettingsUi.showEmbeddedDialog(activity, prefs) {
-                    ModuleConfig.loadFromPrefs(prefs)
-                }
+                openEmbeddedSettings(activity)
             }
         }
 
@@ -211,13 +246,27 @@ class MainHook : XposedModule() {
                 if (!receiverRegistered) {
                     val receiver = object : BroadcastReceiver() {
                         override fun onReceive(context: Context, intent: Intent) {
-                            if (intent.action == ModuleConfig.ACTION_UPDATE_CONFIG) {
-                                ModuleConfig.applyIntent(context, intent)
-                                log(Log.INFO, TAG, "Config updated via broadcast: ${ModuleConfig.current()}")
+                            when (intent.action) {
+                                ModuleConfig.ACTION_UPDATE_CONFIG -> {
+                                    ModuleConfig.applyIntent(context, intent)
+                                    log(Log.INFO, TAG, "Config updated via broadcast: ${ModuleConfig.current()}")
+                                }
+                                ModuleConfig.ACTION_OPEN_SETTINGS -> {
+                                    val active = currentSettingActivity?.get()
+                                    if (active != null && !active.isFinishing && !active.isDestroyed) {
+                                        pendingOpenDialog = false
+                                        active.window?.decorView?.post { openEmbeddedSettings(active) }
+                                    } else {
+                                        pendingOpenDialog = true
+                                    }
+                                }
                             }
                         }
                     }
-                    val filter = IntentFilter(ModuleConfig.ACTION_UPDATE_CONFIG)
+                    val filter = IntentFilter().apply {
+                        addAction(ModuleConfig.ACTION_UPDATE_CONFIG)
+                        addAction(ModuleConfig.ACTION_OPEN_SETTINGS)
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
                     } else {
