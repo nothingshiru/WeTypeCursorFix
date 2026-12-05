@@ -14,9 +14,6 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -108,7 +105,6 @@ object SettingsUi {
         val palette = ThemePalette(context)
         val refreshers = mutableListOf<() -> Unit>()
         val varSpeedDeps = mutableListOf<DependencyItem>()
-        val vibrateDeps = mutableListOf<DependencyItem>()
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -223,37 +219,11 @@ object SettingsUi {
         root.addView(hapticCard)
 
         addSwitchRow(
-            context, hapticCard, palette, prefs, refreshers,
-            onChanged = {
-                val enabled = prefs.getBoolean(ModuleConfig.KEY_VIBRATE_ON_MOVE, ModuleConfig.DEFAULT_VIBRATE_ON_MOVE)
-                vibrateDeps.forEach { it.setItemEnabled(enabled) }
-                onChanged()
-            },
-            title = "移动时振动",
+            context, hapticCard, palette, prefs, refreshers, onChanged,
+            title = "移动时振动（跟随输入法触感强度）",
             key = ModuleConfig.KEY_VIBRATE_ON_MOVE,
             defaultVal = ModuleConfig.DEFAULT_VIBRATE_ON_MOVE
         )
-        addDivider(context, hapticCard, palette)
-
-        vibrateDeps += addFloatSliderRow(
-            context, hapticCard, palette, prefs, refreshers, onChanged,
-            title = "振动时长",
-            key = ModuleConfig.KEY_VIBRATE_MS,
-            defaultVal = ModuleConfig.DEFAULT_VIBRATE_MS,
-            min = 5.0f, max = 40.0f, step = 1.0f, unit = "ms"
-        )
-        addDivider(context, hapticCard, palette)
-
-        addActionRow(
-            context = context,
-            parent = hapticCard,
-            palette = palette,
-            title = "测试振动",
-            valueText = "试振",
-            valueColor = palette.accentText
-        ) {
-            triggerTestVibration(context, prefs)
-        }
 
         // Group 4: Reset
         val resetCard = createCardGroup(context, palette)
@@ -283,8 +253,6 @@ object SettingsUi {
                 refreshers.forEach { it() }
                 val varEnabled = prefs.getBoolean(ModuleConfig.KEY_VARIABLE_SPEED, ModuleConfig.DEFAULT_VARIABLE_SPEED)
                 varSpeedDeps.forEach { it.setItemEnabled(varEnabled) }
-                val vibEnabled = prefs.getBoolean(ModuleConfig.KEY_VIBRATE_ON_MOVE, ModuleConfig.DEFAULT_VIBRATE_ON_MOVE)
-                vibrateDeps.forEach { it.setItemEnabled(vibEnabled) }
                 onChanged()
                 Toast.makeText(context, "已恢复默认", Toast.LENGTH_SHORT).show()
             }
@@ -293,8 +261,6 @@ object SettingsUi {
         // Sync initial dependent states
         val initialVarEnabled = prefs.getBoolean(ModuleConfig.KEY_VARIABLE_SPEED, ModuleConfig.DEFAULT_VARIABLE_SPEED)
         varSpeedDeps.forEach { it.setItemEnabled(initialVarEnabled) }
-        val initialVibEnabled = prefs.getBoolean(ModuleConfig.KEY_VIBRATE_ON_MOVE, ModuleConfig.DEFAULT_VIBRATE_ON_MOVE)
-        vibrateDeps.forEach { it.setItemEnabled(initialVibEnabled) }
 
         return ScrollView(context).apply {
             setBackgroundColor(palette.pageBg)
@@ -404,26 +370,6 @@ object SettingsUi {
             }
         }
         dialog.show()
-    }
-
-    private fun triggerTestVibration(context: Context, prefs: SharedPreferences) {
-        runCatching {
-            val ms = prefs.getFloat(ModuleConfig.KEY_VIBRATE_MS, ModuleConfig.DEFAULT_VIBRATE_MS)
-                .toLong().coerceIn(5L, 50L)
-            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            }
-            if (vibrator != null && vibrator.hasVibrator()) {
-                vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                Toast.makeText(context, "设备无振动器或未授权", Toast.LENGTH_SHORT).show()
-            }
-        }.onFailure {
-            Toast.makeText(context, "振动失败: ${it.message}", Toast.LENGTH_SHORT).show()
-        }
     }
 
     private fun showWeTypeConfirmDialog(
@@ -687,35 +633,6 @@ object SettingsUi {
 
         syncFromPrefs()
         refreshers.add(::syncFromPrefs)
-        parent.addView(row)
-    }
-
-    private fun addActionRow(
-        context: Context,
-        parent: LinearLayout,
-        palette: ThemePalette,
-        title: String,
-        valueText: String,
-        valueColor: Int,
-        onClick: () -> Unit
-    ) {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = createRippleLikeBg(context, Color.TRANSPARENT, palette.cardPressedBg, 0f)
-            setPadding(dp(context, 16), dp(context, 15), dp(context, 16), dp(context, 15))
-            setOnClickListener { onClick() }
-        }
-        row.addView(TextView(context).apply {
-            text = title
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            setTextColor(palette.textPrimary)
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(TextView(context).apply {
-            text = "$valueText  ›"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(valueColor)
-        })
         parent.addView(row)
     }
 

@@ -26,6 +26,8 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -35,7 +37,7 @@ class MainHook : XposedModule() {
     companion object {
         private const val TARGET_PKG = ModuleConfig.TARGET_PKG
         private const val TAG = "WeTypeCursorFix"
-        private const val DEX_CACHE_PREF = "wetype_cursor_fix_dex_cache_v2"
+        private const val DEX_CACHE_PREF = "wetype_cursor_fix_dex_cache_v3"
         private const val ENTRY_TAG = "wetype_cursor_fix_entry"
 
         private val SETTING_ACTIVITIES = setOf(
@@ -59,7 +61,9 @@ class MainHook : XposedModule() {
         val lastYField: String,
         val remainderYField: String,
         val vertTimeField: String,
-        val anchorViewField: String
+        val anchorViewField: String,
+        val vibrateClass: String,
+        val vibrateMethod: String
     )
 
     @Volatile
@@ -91,6 +95,12 @@ class MainHook : XposedModule() {
 
     @Volatile
     private var lastVibrateTimeMs = 0L
+
+    @Volatile
+    private var weTypeVibrateMethod: Method? = null
+
+    @Volatile
+    private var weTypeVibrateInstance: Any? = null
 
     private val inMoveMethod = ThreadLocal.withInitial { false }
 
@@ -342,6 +352,27 @@ class MainHook : XposedModule() {
         val vertTimeField: Field = listenerCls.getDeclaredField(targets.vertTimeField).apply { isAccessible = true }
         val anchorField: Field = listenerCls.getDeclaredField(targets.anchorViewField).apply { isAccessible = true }
 
+        runCatching {
+            val vibrateCls = classLoader.loadClass(targets.vibrateClass)
+            val vibrateM = vibrateCls.getDeclaredMethod(targets.vibrateMethod, View::class.java).apply {
+                isAccessible = true
+            }
+            val instance = if (Modifier.isStatic(vibrateM.modifiers)) {
+                null
+            } else {
+                vibrateCls.declaredFields
+                    .firstOrNull { Modifier.isStatic(it.modifiers) && it.type == vibrateCls }
+                    ?.apply { isAccessible = true }
+                    ?.get(null)
+            }
+            weTypeVibrateMethod = vibrateM
+            weTypeVibrateInstance = instance
+        }.onFailure {
+            weTypeVibrateMethod = null
+            weTypeVibrateInstance = null
+            log(Log.WARN, TAG, "Failed to resolve WeType vibrate method, will use fallback: ${it.message}")
+        }
+
         // 1. Horizontal trigger threshold Y0()
         hook(triggerM).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
             val ctx = appContext ?: return@intercept chain.proceed()
@@ -446,7 +477,7 @@ class MainHook : XposedModule() {
                     val anchorView = anchorField.get(null) as? View
                     val ctx = anchorView?.context ?: appContext
                     if (ctx != null) {
-                        triggerVibrate(ctx, anchorView, cfg.vibrateMs)
+                        triggerVibrate(ctx, anchorView)
                     }
                 }
             }
@@ -493,10 +524,24 @@ class MainHook : XposedModule() {
     }
 
     @Suppress("DEPRECATION")
-    private fun triggerVibrate(context: Context, view: View?, durationMs: Long) {
+    private fun triggerVibrate(context: Context, view: View?) {
         val now = SystemClock.uptimeMillis()
         if (now - lastVibrateTimeMs < 18L) return
         lastVibrateTimeMs = now
+
+        val vibrateM = weTypeVibrateMethod
+        if (view != null && vibrateM != null) {
+            val invoked = runCatching {
+                if (!view.isHapticFeedbackEnabled) {
+                    view.isHapticFeedbackEnabled = true
+                }
+                vibrateM.invoke(weTypeVibrateInstance, view)
+                true
+            }.onFailure {
+                log(Log.WARN, TAG, "WeType vibrate invoke failed: ${it.message}")
+            }.getOrDefault(false)
+            if (invoked) return
+        }
 
         runCatching {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -505,7 +550,7 @@ class MainHook : XposedModule() {
                 context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             }
             if (vibrator != null && vibrator.hasVibrator()) {
-                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+                vibrator.vibrate(VibrationEffect.createOneShot(10L, VibrationEffect.DEFAULT_AMPLITUDE))
                 return
             }
         }
@@ -540,7 +585,9 @@ class MainHook : XposedModule() {
             lastYField = "h",
             remainderYField = "k",
             vertTimeField = "i",
-            anchorViewField = "d"
+            anchorViewField = "d",
+            vibrateClass = "com.tencent.wetype.plugin.hld.utils.h1",
+            vibrateMethod = "n3"
         )
         return runCatching {
             resolveTargets(apkPath) ?: fallback402
@@ -574,10 +621,13 @@ class MainHook : XposedModule() {
             val ry = prefs.getString("remainderYField", null)
             val vtf = prefs.getString("vertTimeField", null)
             val av = prefs.getString("anchorViewField", null)
+            val vc = prefs.getString("vibrateClass", null)
+            val vm = prefs.getString("vibrateMethod", null)
             if (u != null && t != null && s != null && vt != null && dc != null && dm != null &&
-                l != null && m != null && e != null && lx != null && rx != null && ly != null && ry != null && vtf != null && av != null
+                l != null && m != null && e != null && lx != null && rx != null && ly != null && ry != null &&
+                vtf != null && av != null && vc != null && vm != null
             ) {
-                return ResolvedTargets(u, t, s, vt, dc, dm, l, m, e, lx, rx, ly, ry, vtf, av)
+                return ResolvedTargets(u, t, s, vt, dc, dm, l, m, e, lx, rx, ly, ry, vtf, av, vc, vm)
             }
         }
 
@@ -642,6 +692,14 @@ class MainHook : XposedModule() {
                 .firstOrNull { it.declaredClassName == listenerCls.name && it.typeName == "android.view.View" }
                 ?: return null
 
+            val vibrateM = bridge.findMethod {
+                matcher {
+                    usingStrings("ime_enable_vibrate_adjust_type", "ime_vibrate_level_setting")
+                    paramTypes("android.view.View")
+                    returnType("void")
+                }
+            }.singleOrNull() ?: return null
+
             val resolved = ResolvedTargets(
                 utilsClass = triggerM.declaredClassName,
                 triggerMethod = triggerM.name,
@@ -657,7 +715,9 @@ class MainHook : XposedModule() {
                 lastYField = intFields[2].name,
                 remainderYField = intFields[3].name,
                 vertTimeField = vertTimeF.name,
-                anchorViewField = anchorField.name
+                anchorViewField = anchorField.name,
+                vibrateClass = vibrateM.declaredClassName,
+                vibrateMethod = vibrateM.name
             )
 
             prefs?.edit()
@@ -677,6 +737,8 @@ class MainHook : XposedModule() {
                 ?.putString("remainderYField", resolved.remainderYField)
                 ?.putString("vertTimeField", resolved.vertTimeField)
                 ?.putString("anchorViewField", resolved.anchorViewField)
+                ?.putString("vibrateClass", resolved.vibrateClass)
+                ?.putString("vibrateMethod", resolved.vibrateMethod)
                 ?.apply()
 
             return resolved
