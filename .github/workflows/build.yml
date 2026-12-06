@@ -20,5 +20,5 @@ jobs:
         run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: WeTypeCursorFix-debug
+          name: wetype-optimize-debug
           path: app/build/outputs/apk/debug/*.apk

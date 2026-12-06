@@ -1,4 +1,4 @@
-# WeTypeCursorFix
+# wetype-optimize
 
 用于优化微信输入法（`com.tencent.wetype`）“滑动键盘移动光标”体验的 LSPosed 模块，基于 DexKit 自动定位混淆类与方法，支持跨版本适配。
 
@@ -18,5 +18,5 @@
 ## 构建方式
 
 1. 使用 Android Studio 打开本目录，或直接运行 `gradle assembleDebug` / `assembleRelease`。
-2. 也可推送到 GitHub，通过自带的 `.github/workflows/build.yml` 自动构建出 `WeTypeCursorFix-debug.apk`。
+2. 也可推送到 GitHub，通过自带的 `.github/workflows/build.yml` 自动构建出 `wetype-optimize-debug.apk`。
 3. 安装后在 LSPosed 管理器中启用模块，作用域勾选 **微信输入法 (`com.tencent.wetype`)**，强行停止微信输入法后重新拉起即可生效。

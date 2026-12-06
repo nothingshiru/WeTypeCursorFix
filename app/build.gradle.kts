@@ -8,7 +8,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.beta.wetypecursorfix"
+        applicationId = "com.beta.wetypeoptimize"
         minSdk = 28
         targetSdk = 35
         versionCode = 2

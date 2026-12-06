@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "WeTypeCursorFix"
+rootProject.name = "wetype-optimize"
 include(":app")

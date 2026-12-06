@@ -7,7 +7,7 @@ import android.content.SharedPreferences
 object ModuleConfig {
     const val TARGET_PKG = "com.tencent.wetype"
     const val PREF_FILE = "wetype_cursor_settings"
-    const val ACTION_UPDATE_CONFIG = "com.beta.wetypecursorfix.UPDATE_CONFIG"
+    const val ACTION_UPDATE_CONFIG = "com.beta.wetypeoptimize.UPDATE_CONFIG"
 
     const val KEY_TRIGGER_MM = "trigger_mm"
     const val KEY_STEP_SLOW_MM = "step_slow_mm"
@@ -18,6 +18,8 @@ object ModuleConfig {
     const val KEY_VERT_STEP_MM = "vert_step_mm"
     const val KEY_EDGE_MARGIN_MM = "edge_margin_mm"
     const val KEY_VARIABLE_SPEED = "variable_speed"
+    const val KEY_SWIPE_UP_VIBRATE = "swipe_up_vibrate"
+    const val KEY_DELETE_SWIPE_SELECT = "delete_swipe_select"
 
     const val DEFAULT_TRIGGER_MM = 6.5f
     const val DEFAULT_STEP_SLOW_MM = 3.0f
@@ -28,6 +30,8 @@ object ModuleConfig {
     const val DEFAULT_VERT_STEP_MM = 5.0f
     const val DEFAULT_EDGE_MARGIN_MM = 6.0f
     const val DEFAULT_VARIABLE_SPEED = true
+    const val DEFAULT_SWIPE_UP_VIBRATE = true
+    const val DEFAULT_DELETE_SWIPE_SELECT = true
 
     data class Snapshot(
         val triggerMm: Float = DEFAULT_TRIGGER_MM,
@@ -38,7 +42,9 @@ object ModuleConfig {
         val vertTriggerMm: Float = DEFAULT_VERT_TRIGGER_MM,
         val vertStepMm: Float = DEFAULT_VERT_STEP_MM,
         val edgeMarginMm: Float = DEFAULT_EDGE_MARGIN_MM,
-        val variableSpeed: Boolean = DEFAULT_VARIABLE_SPEED
+        val variableSpeed: Boolean = DEFAULT_VARIABLE_SPEED,
+        val swipeUpVibrate: Boolean = DEFAULT_SWIPE_UP_VIBRATE,
+        val deleteSwipeSelect: Boolean = DEFAULT_DELETE_SWIPE_SELECT
     )
 
     @Volatile
@@ -60,7 +66,9 @@ object ModuleConfig {
             vertTriggerMm = prefs.getFloat(KEY_VERT_TRIGGER_MM, DEFAULT_VERT_TRIGGER_MM).coerceIn(2.0f, 25.0f),
             vertStepMm = prefs.getFloat(KEY_VERT_STEP_MM, DEFAULT_VERT_STEP_MM).coerceIn(1.5f, 15.0f),
             edgeMarginMm = prefs.getFloat(KEY_EDGE_MARGIN_MM, DEFAULT_EDGE_MARGIN_MM).coerceIn(1.0f, 20.0f),
-            variableSpeed = prefs.getBoolean(KEY_VARIABLE_SPEED, DEFAULT_VARIABLE_SPEED)
+            variableSpeed = prefs.getBoolean(KEY_VARIABLE_SPEED, DEFAULT_VARIABLE_SPEED),
+            swipeUpVibrate = prefs.getBoolean(KEY_SWIPE_UP_VIBRATE, DEFAULT_SWIPE_UP_VIBRATE),
+            deleteSwipeSelect = prefs.getBoolean(KEY_DELETE_SWIPE_SELECT, DEFAULT_DELETE_SWIPE_SELECT)
         )
         cachedSnapshot = snap
         return snap
@@ -78,6 +86,8 @@ object ModuleConfig {
             .putFloat(KEY_VERT_STEP_MM, intent.getFloatExtra(KEY_VERT_STEP_MM, DEFAULT_VERT_STEP_MM))
             .putFloat(KEY_EDGE_MARGIN_MM, intent.getFloatExtra(KEY_EDGE_MARGIN_MM, DEFAULT_EDGE_MARGIN_MM))
             .putBoolean(KEY_VARIABLE_SPEED, intent.getBooleanExtra(KEY_VARIABLE_SPEED, DEFAULT_VARIABLE_SPEED))
+            .putBoolean(KEY_SWIPE_UP_VIBRATE, intent.getBooleanExtra(KEY_SWIPE_UP_VIBRATE, DEFAULT_SWIPE_UP_VIBRATE))
+            .putBoolean(KEY_DELETE_SWIPE_SELECT, intent.getBooleanExtra(KEY_DELETE_SWIPE_SELECT, DEFAULT_DELETE_SWIPE_SELECT))
             .apply()
         return loadFromPrefs(prefs)
     }
@@ -94,6 +104,8 @@ object ModuleConfig {
             putExtra(KEY_VERT_STEP_MM, prefs.getFloat(KEY_VERT_STEP_MM, DEFAULT_VERT_STEP_MM))
             putExtra(KEY_EDGE_MARGIN_MM, prefs.getFloat(KEY_EDGE_MARGIN_MM, DEFAULT_EDGE_MARGIN_MM))
             putExtra(KEY_VARIABLE_SPEED, prefs.getBoolean(KEY_VARIABLE_SPEED, DEFAULT_VARIABLE_SPEED))
+            putExtra(KEY_SWIPE_UP_VIBRATE, prefs.getBoolean(KEY_SWIPE_UP_VIBRATE, DEFAULT_SWIPE_UP_VIBRATE))
+            putExtra(KEY_DELETE_SWIPE_SELECT, prefs.getBoolean(KEY_DELETE_SWIPE_SELECT, DEFAULT_DELETE_SWIPE_SELECT))
         }
         context.sendBroadcast(intent)
     }

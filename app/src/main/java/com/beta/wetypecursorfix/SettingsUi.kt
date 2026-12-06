@@ -83,7 +83,7 @@ object SettingsUi {
         }
 
         card.addView(TextView(context).apply {
-            text = "光标滑动调节"
+            text = "wetype-optimize"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setTextColor(palette.textPrimary)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -112,119 +112,137 @@ object SettingsUi {
             setPadding(dp(context, 16), dp(context, 4), dp(context, 16), dp(context, 28))
         }
 
-        // Group 1: Horizontal swipe
-        addSectionTitle(context, root, palette, "水平滑动")
-        val horizontalCard = createCardGroup(context, palette)
-        root.addView(horizontalCard)
+        // Group 1: Base parameters
+        addSectionTitle(context, root, palette, "基础参数")
+        val baseCard = createCardGroup(context, palette)
+        root.addView(baseCard)
 
         addFloatSliderRow(
-            context, horizontalCard, palette, prefs, refreshers, onChanged,
-            title = "首次触发距离",
+            context, baseCard, palette, prefs, refreshers, onChanged,
+            title = "水平触发距离",
             key = ModuleConfig.KEY_TRIGGER_MM,
             defaultVal = ModuleConfig.DEFAULT_TRIGGER_MM,
             min = 3.0f, max = 20.0f, step = 0.5f, unit = "mm"
         )
-        addDivider(context, horizontalCard, palette)
+        addDivider(context, baseCard, palette)
 
         addFloatSliderRow(
-            context, horizontalCard, palette, prefs, refreshers, onChanged,
-            title = "慢速步长",
+            context, baseCard, palette, prefs, refreshers, onChanged,
+            title = "基础滑动步长",
             key = ModuleConfig.KEY_STEP_SLOW_MM,
             defaultVal = ModuleConfig.DEFAULT_STEP_SLOW_MM,
             min = 1.5f, max = 8.0f, step = 0.1f, unit = "mm"
         )
-        addDivider(context, horizontalCard, palette)
-
-        addSwitchRow(
-            context, horizontalCard, palette, prefs, refreshers,
-            onChanged = {
-                val enabled = prefs.getBoolean(ModuleConfig.KEY_VARIABLE_SPEED, ModuleConfig.DEFAULT_VARIABLE_SPEED)
-                varSpeedDeps.forEach { it.setItemEnabled(enabled) }
-                onChanged()
-            },
-            title = "变速滑动",
-            key = ModuleConfig.KEY_VARIABLE_SPEED,
-            defaultVal = ModuleConfig.DEFAULT_VARIABLE_SPEED
-        )
-        addDivider(context, horizontalCard, palette)
-
-        varSpeedDeps += addFloatSliderRow(
-            context, horizontalCard, palette, prefs, refreshers, onChanged,
-            title = "快速步长",
-            key = ModuleConfig.KEY_STEP_FAST_MM,
-            defaultVal = ModuleConfig.DEFAULT_STEP_FAST_MM,
-            min = 0.4f, max = 5.0f, step = 0.1f, unit = "mm"
-        )
-        addDivider(context, horizontalCard, palette)
-
-        varSpeedDeps += addFloatSliderRow(
-            context, horizontalCard, palette, prefs, refreshers, onChanged,
-            title = "加速起始速度",
-            key = ModuleConfig.KEY_VEL_SLOW_MM_S,
-            defaultVal = ModuleConfig.DEFAULT_VEL_SLOW_MM_S,
-            min = 10.0f, max = 100.0f, step = 5.0f, unit = "mm/s"
-        )
-        addDivider(context, horizontalCard, palette)
-
-        varSpeedDeps += addFloatSliderRow(
-            context, horizontalCard, palette, prefs, refreshers, onChanged,
-            title = "加速上限速度",
-            key = ModuleConfig.KEY_VEL_FAST_MM_S,
-            defaultVal = ModuleConfig.DEFAULT_VEL_FAST_MM_S,
-            min = 60.0f, max = 300.0f, step = 10.0f, unit = "mm/s"
-        )
-
-        // Group 2: Vertical & Edge
-        addSectionTitle(context, root, palette, "垂直与边缘")
-        val verticalCard = createCardGroup(context, palette)
-        root.addView(verticalCard)
+        addDivider(context, baseCard, palette)
 
         addFloatSliderRow(
-            context, verticalCard, palette, prefs, refreshers, onChanged,
+            context, baseCard, palette, prefs, refreshers, onChanged,
             title = "垂直触发距离",
             key = ModuleConfig.KEY_VERT_TRIGGER_MM,
             defaultVal = ModuleConfig.DEFAULT_VERT_TRIGGER_MM,
             min = 3.0f, max = 20.0f, step = 0.5f, unit = "mm"
         )
-        addDivider(context, verticalCard, palette)
+        addDivider(context, baseCard, palette)
 
         addFloatSliderRow(
-            context, verticalCard, palette, prefs, refreshers, onChanged,
-            title = "垂直步长",
+            context, baseCard, palette, prefs, refreshers, onChanged,
+            title = "垂直滑动步长",
             key = ModuleConfig.KEY_VERT_STEP_MM,
             defaultVal = ModuleConfig.DEFAULT_VERT_STEP_MM,
             min = 2.0f, max = 12.0f, step = 0.5f, unit = "mm"
         )
-        addDivider(context, verticalCard, palette)
+        addDivider(context, baseCard, palette)
 
         addFloatSliderRow(
-            context, verticalCard, palette, prefs, refreshers, onChanged,
+            context, baseCard, palette, prefs, refreshers, onChanged,
             title = "边缘连跳宽度",
             key = ModuleConfig.KEY_EDGE_MARGIN_MM,
             defaultVal = ModuleConfig.DEFAULT_EDGE_MARGIN_MM,
             min = 2.0f, max = 15.0f, step = 0.5f, unit = "mm"
         )
 
-        // Group 3: Reset
+        // Group 2: Variable speed curve
+        addSectionTitle(context, root, palette, "变速曲线")
+        val speedCard = createCardGroup(context, palette)
+        root.addView(speedCard)
+
+        addSwitchRow(
+            context, speedCard, palette, prefs, refreshers,
+            onChanged = {
+                val enabled = prefs.getBoolean(ModuleConfig.KEY_VARIABLE_SPEED, ModuleConfig.DEFAULT_VARIABLE_SPEED)
+                varSpeedDeps.forEach { it.setItemEnabled(enabled) }
+                onChanged()
+            },
+            title = "启用变速滑动",
+            key = ModuleConfig.KEY_VARIABLE_SPEED,
+            defaultVal = ModuleConfig.DEFAULT_VARIABLE_SPEED
+        )
+        addDivider(context, speedCard, palette)
+
+        varSpeedDeps += addFloatSliderRow(
+            context, speedCard, palette, prefs, refreshers, onChanged,
+            title = "快速滑动步长",
+            key = ModuleConfig.KEY_STEP_FAST_MM,
+            defaultVal = ModuleConfig.DEFAULT_STEP_FAST_MM,
+            min = 0.4f, max = 5.0f, step = 0.1f, unit = "mm"
+        )
+        addDivider(context, speedCard, palette)
+
+        varSpeedDeps += addFloatSliderRow(
+            context, speedCard, palette, prefs, refreshers, onChanged,
+            title = "加速起始速度",
+            key = ModuleConfig.KEY_VEL_SLOW_MM_S,
+            defaultVal = ModuleConfig.DEFAULT_VEL_SLOW_MM_S,
+            min = 10.0f, max = 100.0f, step = 5.0f, unit = "mm/s"
+        )
+        addDivider(context, speedCard, palette)
+
+        varSpeedDeps += addFloatSliderRow(
+            context, speedCard, palette, prefs, refreshers, onChanged,
+            title = "加速上限速度",
+            key = ModuleConfig.KEY_VEL_FAST_MM_S,
+            defaultVal = ModuleConfig.DEFAULT_VEL_FAST_MM_S,
+            min = 60.0f, max = 300.0f, step = 10.0f, unit = "mm/s"
+        )
+
+        // Group 3: Extended features
+        addSectionTitle(context, root, palette, "扩展功能")
+        val extraCard = createCardGroup(context, palette)
+        root.addView(extraCard)
+
+        addSwitchRow(
+            context, extraCard, palette, prefs, refreshers,
+            onChanged = onChanged,
+            title = "删除键滑动选区",
+            key = ModuleConfig.KEY_DELETE_SWIPE_SELECT,
+            defaultVal = ModuleConfig.DEFAULT_DELETE_SWIPE_SELECT
+        )
+        addDivider(context, extraCard, palette)
+
+        addSwitchRow(
+            context, extraCard, palette, prefs, refreshers,
+            onChanged = onChanged,
+            title = "上滑输入震动反馈",
+            key = ModuleConfig.KEY_SWIPE_UP_VIBRATE,
+            defaultVal = ModuleConfig.DEFAULT_SWIPE_UP_VIBRATE
+        )
+
+        // Group 4: Reset
+        addSectionTitle(context, root, palette, "重置")
         val resetCard = createCardGroup(context, palette)
-        root.addView(resetCard, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            topMargin = dp(context, 20)
-        })
+        root.addView(resetCard)
 
         addCenterActionRow(
             context = context,
             parent = resetCard,
             palette = palette,
-            title = "恢复默认",
+            title = "恢复默认设置",
             textColor = palette.danger
         ) {
             showWeTypeConfirmDialog(
                 context = context,
                 palette = palette,
-                title = "恢复默认",
+                title = "恢复默认设置",
                 message = "确定恢复所有参数为默认值？",
                 confirmText = "恢复",
                 confirmColor = palette.danger
@@ -234,7 +252,7 @@ object SettingsUi {
                 val varEnabled = prefs.getBoolean(ModuleConfig.KEY_VARIABLE_SPEED, ModuleConfig.DEFAULT_VARIABLE_SPEED)
                 varSpeedDeps.forEach { it.setItemEnabled(varEnabled) }
                 onChanged()
-                Toast.makeText(context, "已恢复默认", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "已恢复默认设置", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -274,7 +292,7 @@ object SettingsUi {
         navBar.addView(backBtn, FrameLayout.LayoutParams(dp(context, 40), dp(context, 40), Gravity.START or Gravity.CENTER_VERTICAL))
 
         val titleView = TextView(context).apply {
-            text = "光标滑动调节"
+            text = "wetype-optimize"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(palette.textPrimary)
@@ -284,21 +302,6 @@ object SettingsUi {
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.CENTER
-        ))
-
-        val doneBtn = TextView(context).apply {
-            text = "完成"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(palette.accentText)
-            setPadding(dp(context, 12), dp(context, 6), dp(context, 12), dp(context, 6))
-            background = createRippleLikeBg(context, Color.TRANSPARENT, palette.cardPressedBg, dp(context, 8).toFloat())
-            setOnClickListener { dialog.dismiss() }
-        }
-        navBar.addView(doneBtn, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.END or Gravity.CENTER_VERTICAL
         ))
 
         container.addView(navBar, LinearLayout.LayoutParams(
@@ -540,16 +543,17 @@ object SettingsUi {
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                val value = min + progress * step
-                updateValueText(value)
-                if (fromUser) {
-                    prefs.edit().putFloat(key, value).apply()
-                    onChanged()
-                }
+                updateValueText(min + progress * step)
             }
 
             override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
+
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                val progress = sb?.progress ?: return
+                val value = min + progress * step
+                prefs.edit().putFloat(key, value).apply()
+                onChanged()
+            }
         })
 
         syncFromPrefs()
